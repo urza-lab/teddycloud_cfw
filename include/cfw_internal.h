@@ -170,7 +170,18 @@ typedef struct
     time_t testTime;    /* when it came to that state */
     uint32_t testSec;   /* running time measured, once done */
     time_t testPlayed;  /* the last play command of the test */
+    /* the SD card: the last report, and its failed transfers added up over the starts of the box */
+    bool cardValid;
+    uint32_t cardTotal; /* MB */
+    uint32_t cardFree;  /* MB, CFW_CARD_FREE_UNKNOWN: the box does not know it yet */
+    uint32_t cardErrors[2]; /* reads, writes, since cardSince */
+    uint32_t cardCounted[2]; /* of them in the current start: the box counts from 0 at each */
+    time_t cardSince;     /* the first report of this card */
+    time_t cardErrorTime; /* the last report with a new error, 0: none */
+    time_t cardTime;
 } cfw_box_t;
+
+#define CFW_CARD_FREE_UNKNOWN 0xFFFFFFFFu
 
 typedef struct
 {

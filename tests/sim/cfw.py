@@ -18,6 +18,7 @@ FUNC_BATTERY = 32262
 FUNC_POSITION = 32263
 FUNC_POSITION_QUERY = 32264
 FUNC_GOODBYE = 32265
+FUNC_CARD = 32266
 CMD_POSITION = 74
 GROUP = 22
 
@@ -26,6 +27,11 @@ def battery(mv, station=False, low=False, critical=False, implausible=False, rea
     """payload of the battery report record"""
     flags = int(station) | int(low) << 1 | int(critical) << 2 | int(implausible) << 3
     return struct.pack("<5I", mv, flags, reason, state | step << 8, adc)
+
+
+def card(total, free=0xFFFFFFFF, reads=0, writes=0):
+    """payload of the SD card record: MB, and the failed transfers since the start"""
+    return struct.pack("<4I", total, free, reads, writes)
 
 
 def position(uid, position, base=0, listened=0, reason=0, global_resume=True, audio_id=0x6AB13B80):

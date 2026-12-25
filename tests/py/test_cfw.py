@@ -1255,6 +1255,42 @@ def test_battery_report_shown_and_logged(box, box_id, start):
         assert state["battery"][0] == 3720 and state["batteryResult"]["percent"] == 12
 
 
+def test_card_report_adds_up_errors_over_starts(box, box_id, start):
+    def card():
+        return next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id).get("card")
+
+    def report(frame, **values):
+        box.rtnl(cfw.record(cfw.FUNC_CARD, cfw.card(**values), **frame))
+
+    first = start.next()
+    report(first, total=7600)
+    wait_until(lambda: card() is not None)
+    assert card()["totalMb"] == 7600 and "freeMb" not in card() and card()["errorTime"] == 0
+    second = start.next()
+    second["uptime"] += 1000
+    report(second, total=7600, free=3000, reads=2, writes=1)
+    wait_until(lambda: card().get("freeMb") == 3000)
+    assert (card()["readErrors"], card()["writeErrors"]) == (2, 1) and card()["errorTime"] > 0
+    # the same counters again: nothing new
+    third = start.next()
+    third["uptime"] += 2000
+    report(third, total=7600, free=2900, reads=2, writes=1)
+    wait_until(lambda: card()["freeMb"] == 2900)
+    assert (card()["readErrors"], card()["writeErrors"]) == (2, 1)
+    # after a restart the box counts from 0
+    report({"uptime": 10, "sequence": 1}, total=7600, free=2800, reads=1)
+    wait_until(lambda: card()["freeMb"] == 2800)
+    assert (card()["readErrors"], card()["writeErrors"]) == (3, 1)
+    sandbox = os.environ.get("TC_SANDBOX")
+    if sandbox:
+        state = json.load(open(os.path.join(sandbox, "config", "cfw", "boxes", f"{box_id}.json")))
+        assert state["card"]["free"] == 2800 and state["card"]["readErrors"] == 3
+    # another card
+    report({"uptime": 20, "sequence": 2}, total=30000, free=29000, reads=1)
+    wait_until(lambda: card()["totalMb"] == 30000)
+    assert card()["readErrors"] == 1 and card()["writeErrors"] == 0
+
+
 def test_battery_test_plays_until_the_box_is_empty(box, box_id, start):
     """the test waits for the box to leave the charging station, plays by itself, again after a stream's end, and
     ends at the critical voltage; the run is kept and gives the capacity; a new battery forgets it"""

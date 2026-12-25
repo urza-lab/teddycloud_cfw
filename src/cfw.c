@@ -39,6 +39,8 @@
 #define CFW_FUNC_POSITION_QUERY 32264
 /* the farewell of a box before its network goes down: it goes off (1) or restarts (2) */
 #define CFW_FUNC_GOODBYE 32265
+/* size and free space of the SD card, failed transfers since the start of the box */
+#define CFW_FUNC_CARD 32266
 /* a position query waits this long for the report of the box the figure still plays on */
 #define CFW_RESUME_WAIT 2
 
@@ -653,6 +655,21 @@ static void box_load(cfw_box_t *box)
             box->rolledBack[box->rolledBackCount++] = build->valuedouble;
         }
     }
+    cJSON *card = cJSON_GetObjectItemCaseSensitive(json, "card");
+    if (cJSON_IsObject(card))
+    {
+        box->cardValid = true;
+        box->cardTotal = json_number(card, "total");
+        cJSON *cardFree = cJSON_GetObjectItemCaseSensitive(card, "free");
+        box->cardFree = cJSON_IsNumber(cardFree) ? (uint32_t)cardFree->valuedouble : CFW_CARD_FREE_UNKNOWN;
+        box->cardErrors[0] = json_number(card, "readErrors");
+        box->cardErrors[1] = json_number(card, "writeErrors");
+        box->cardCounted[0] = json_number(card, "readCounted");
+        box->cardCounted[1] = json_number(card, "writeCounted");
+        box->cardSince = json_number(card, "since");
+        box->cardErrorTime = json_number(card, "errorTime");
+        box->cardTime = json_number(card, "time");
+    }
     /* the last battery report stays shown until the next one, also after a restart */
     cJSON *battery = cJSON_GetObjectItemCaseSensitive(json, "battery");
     if (cJSON_GetArraySize(battery) == sizeof(box->battery) / sizeof(box->battery[0]))
@@ -803,6 +820,22 @@ void cfw_box_save(cfw_box_t *box)
     for (size_t i = 0; i < box->rolledBackCount; i++)
     {
         cJSON_AddItemToArray(rolledBack, cJSON_CreateNumber(box->rolledBack[i]));
+    }
+    if (box->cardValid)
+    {
+        cJSON *card = cJSON_AddObjectToObject(json, "card");
+        cJSON_AddNumberToObject(card, "total", box->cardTotal);
+        if (box->cardFree != CFW_CARD_FREE_UNKNOWN)
+        {
+            cJSON_AddNumberToObject(card, "free", box->cardFree);
+        }
+        cJSON_AddNumberToObject(card, "readErrors", box->cardErrors[0]);
+        cJSON_AddNumberToObject(card, "writeErrors", box->cardErrors[1]);
+        cJSON_AddNumberToObject(card, "readCounted", box->cardCounted[0]);
+        cJSON_AddNumberToObject(card, "writeCounted", box->cardCounted[1]);
+        cJSON_AddNumberToObject(card, "since", (double)box->cardSince);
+        cJSON_AddNumberToObject(card, "errorTime", (double)box->cardErrorTime);
+        cJSON_AddNumberToObject(card, "time", (double)box->cardTime);
     }
     if (box->batteryValid)
     {
@@ -1621,6 +1654,37 @@ static void battery_log(const char *boxId, const uint32_t battery[5], time_t now
     osFreeMem(path);
 }
 
+/* under the lock: a report of the SD card. A card of another size is a new one: its errors count from 0 */
+static void card_report(cfw_box_t *box, const uint8_t *payload)
+{
+    uint32_t total = cfw_le32(&payload[0]);
+    time_t now = time(NULL);
+    if (!box->cardValid || box->cardTotal != total)
+    {
+        osMemset(box->cardErrors, 0, sizeof(box->cardErrors));
+        osMemset(box->cardCounted, 0, sizeof(box->cardCounted));
+        box->cardErrorTime = 0;
+        box->cardSince = now;
+    }
+    box->cardValid = true;
+    box->cardTotal = total;
+    box->cardFree = cfw_le32(&payload[4]);
+    box->cardTime = now;
+    for (size_t i = 0; i < 2; i++)
+    {
+        uint32_t count = cfw_le32(&payload[8 + 4 * i]);
+        /* fewer than before: a start of the box went by unseen */
+        uint32_t added = count < box->cardCounted[i] ? count : count - box->cardCounted[i];
+        box->cardCounted[i] = count;
+        box->cardErrors[i] += added;
+        if (added)
+        {
+            box->cardErrorTime = now;
+            TRACE_WARNING("CFW: box %s: %" PRIu32 " failed %s of the SD card\r\n", box->id, added, i ? "writes" : "reads");
+        }
+    }
+}
+
 void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
 {
     settings_t *settings = client_ctx->settings;
@@ -1677,6 +1741,10 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     bool started = track_start(box, log2);
     bool again = box->offline;
     box->offline = false;
+    if (started)
+    {
+        osMemset(box->cardCounted, 0, sizeof(box->cardCounted));
+    }
     if (started || again)
     {
         /* what was reported before a restart is over; a box out of reach for a while still plays */
@@ -1858,6 +1926,13 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
         cfw_format_ruid(ruid, event);
         break;
     }
+    case CFW_FUNC_CARD:
+        if (length >= 16 && cfw_le32(&payload[0]) != 0)
+        {
+            card_report(box, payload);
+            cfw_box_save(box);
+        }
+        break;
     case CFW_FUNC_BATTERY:
         if (length >= sizeof(box->battery))
         {

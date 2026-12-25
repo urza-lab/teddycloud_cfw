@@ -409,6 +409,20 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
                 cJSON_AddNumberToObject(battery, "early", box.batteryResult.early);
             }
         }
+        if (box.cardValid)
+        {
+            cJSON *card = cJSON_AddObjectToObject(entry, "card");
+            cJSON_AddNumberToObject(card, "totalMb", box.cardTotal);
+            if (box.cardFree != CFW_CARD_FREE_UNKNOWN)
+            {
+                cJSON_AddNumberToObject(card, "freeMb", box.cardFree);
+            }
+            cJSON_AddNumberToObject(card, "readErrors", box.cardErrors[0]);
+            cJSON_AddNumberToObject(card, "writeErrors", box.cardErrors[1]);
+            cJSON_AddNumberToObject(card, "since", (double)box.cardSince);
+            cJSON_AddNumberToObject(card, "errorTime", (double)box.cardErrorTime);
+            cJSON_AddNumberToObject(card, "time", (double)box.cardTime);
+        }
         cJSON *cfw = cJSON_AddObjectToObject(entry, "settings");
         cJSON_AddBoolToObject(cfw, "enabled", cfw_enabled(settings));
         cJSON_AddBoolToObject(cfw, "settingsSync", settings->cfw.settings_sync);
