@@ -178,7 +178,7 @@
             "runs": "Zmierzono od pełnej do pustej",
             "worn": "Ostatnie pełne rozładowanie trwało tylko {{percent}} % najdłuższego. Bateria może być zużyta.",
             "early": "Bateria wyczerpała się dużo wcześniej niż oczekiwano (zabrakło {{percent}} % czasu pracy).",
-            "intro": "Test mierzy, jak długo ten box działa na pełnej baterii. Ładuj box co najmniej 3 godziny, uruchom test, gdy stoi na stacji ładującej, a potem go zdejmij. Odtwarza niesłyszalny szum, aż sam się wyłączy; może to trwać 10 godzin lub dłużej. Potem procenty i pozostały czas pasują do tego boxa.",
+            "intro": "Test mierzy, jak długo ten box działa na pełnej baterii. Ładuj box co najmniej 3 godziny, uruchom test, gdy stoi na stacji ładującej, a potem go zdejmij. Odtwarza niesłyszalny szum, aż sam się wyłączy; może to trwać 10 godzin lub dłużej. Potem procenty i pozostały czas pasują do tego boxa. Jeśli box wyłączył się na stacji, naciśnij ucho i poczekaj, aż będzie online.",
             "start": "Rozpocznij test baterii",
             "chargeFirst": "Bateria nie jest pełna. Najpierw postaw box na stacji ładującej.",
             "waiting": "Zdejmij teraz box ze stacji ładującej: test rozpocznie się sam.",

@@ -178,7 +178,7 @@
             "runs": "Mesuré de pleine à vide",
             "worn": "La dernière décharge complète n'a duré que {{percent}} % de la plus longue. La batterie est peut-être usée.",
             "early": "La batterie s'est vidée bien plus tôt que prévu (il manquait {{percent}} % de l'autonomie).",
-            "intro": "Le test mesure l'autonomie de cette box avec une batterie pleine. Chargez la box au moins 3 heures, lancez le test pendant qu'elle est sur la station de charge, puis retirez-la. Elle joue un bruit inaudible jusqu'à ce qu'elle s'éteigne d'elle-même, ce qui peut prendre 10 heures ou plus. Le pourcentage et l'autonomie restante correspondent ensuite à cette box.",
+            "intro": "Le test mesure l'autonomie de cette box avec une batterie pleine. Chargez la box au moins 3 heures, lancez le test pendant qu'elle est sur la station de charge, puis retirez-la. Elle joue un bruit inaudible jusqu'à ce qu'elle s'éteigne d'elle-même, ce qui peut prendre 10 heures ou plus. Le pourcentage et l'autonomie restante correspondent ensuite à cette box. Si la box s'est éteinte sur la station, appuyez sur une oreille et attendez qu'elle soit en ligne.",
             "start": "Lancer le test de batterie",
             "chargeFirst": "La batterie n'est pas pleine. Posez d'abord la box sur la station de charge.",
             "waiting": "Retirez maintenant la box de la station de charge : le test démarre alors tout seul.",

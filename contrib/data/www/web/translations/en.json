@@ -178,7 +178,7 @@
             "runs": "Measured from full to empty",
             "worn": "The last full run was only {{percent}} % of the longest one. The battery may be worn.",
             "early": "The battery ran low much earlier than expected ({{percent}} % of the running time were missing).",
-            "intro": "The test measures how long this box runs on a full battery. Charge the box for at least 3 hours, start the test while it stands on the charging station, then lift it off. It plays a noise too quiet to hear until it switches itself off, which can take 10 hours or more. The percentage and the remaining time then fit this box.",
+            "intro": "The test measures how long this box runs on a full battery. Charge the box for at least 3 hours, start the test while it stands on the charging station, then lift it off. It plays a noise too quiet to hear until it switches itself off, which can take 10 hours or more. The percentage and the remaining time then fit this box. If the box has switched itself off on the station, press an ear and wait until it is online.",
             "start": "Start battery test",
             "chargeFirst": "The battery is not full. Put the box on the charging station first.",
             "waiting": "Lift the box off the charging station now: the test then starts by itself.",
