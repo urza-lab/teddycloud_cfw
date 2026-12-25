@@ -79,6 +79,10 @@ error_t toniefile_new_chapter(toniefile_t *ctx);
 
 bool toniefile_is_valid(const char *file_path);
 
+/* a source of its own: noise far below hearing, without an end. Silence would encode to next to nothing, and a
+   box that plays it would run longer than with music */
+#define TONIEFILE_QUIET_SOURCE "quiet://noise"
+
 FILE *ffmpeg_decode_audio_start(const char *input_source);
 FILE *ffmpeg_decode_audio_start_skip(const char *input_source, size_t skip_seconds, size_t skip_bytes);
 error_t ffmpeg_decode_audio_end(FILE *ffmpeg_pipe, error_t error);

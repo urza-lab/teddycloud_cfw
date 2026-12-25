@@ -13,9 +13,11 @@
 #include "settings.h"
 
 /* a model file of another version is not read: the model learns from the battery log again */
-#define MODEL_VERSION 5
+#define MODEL_VERSION 6
 #define MODEL_FILE_MAX (64 * 1024)
 #define LOG_FILE_MAX (8 * 1024 * 1024)
+/* the idle box is told to play again after this many seconds: a play takes a CC3200 some of them */
+#define TEST_PLAY_AGAIN 30
 
 static char *model_path(const char *boxId, const char *suffix)
 {
@@ -85,8 +87,11 @@ static void learn_from_log(cfw_battery_model_t *model, const char *boxId)
             date.seconds = seconds;
             cfw_battery_report_t r;
             report_from_values(&r, (uint32_t)atoi(fields[1]), flags, strtoull(fields[11], NULL, 10), convertDateToUnixTime(&date));
-            cfw_battery_model_report(model, &r, NULL);
-            count++;
+            if (r.time >= model->since)
+            {
+                cfw_battery_model_report(model, &r, NULL);
+                count++;
+            }
         }
         line = end + 1;
     }
@@ -121,6 +126,8 @@ static bool load_model(cfw_battery_model_t *model, const char *boxId)
     }
     cJSON *json = cJSON_ParseWithLength((const char *)data, length);
     osFreeMem(data);
+    /* also of an older version: the battery log holds the reports of the battery before as well */
+    model->since = json ? (uint64_t)get_number(json, "since") : 0;
     if (json == NULL || get_number(json, "version") != MODEL_VERSION)
     {
         cJSON_Delete(json);
@@ -137,6 +144,17 @@ static bool load_model(cfw_battery_model_t *model, const char *boxId)
     cJSON *rest = cJSON_GetObjectItemCaseSensitive(json, "restCharge");
     model->restValid = cJSON_IsNumber(rest) && rest->valuedouble <= CFW_BAT_FULL;
     model->restCharge = model->restValid ? (uint32_t)rest->valuedouble : 0;
+
+    cJSON *run;
+    cJSON_ArrayForEach(run, cJSON_GetObjectItemCaseSensitive(json, "runs"))
+    {
+        if (model->runs < CFW_BAT_RUNS)
+        {
+            model->runSec[model->runs] = (uint32_t)get_number(run, "sec");
+            model->runTime[model->runs++] = (uint64_t)get_number(run, "time");
+        }
+    }
+    model->early = (uint8_t)get_number(json, "early");
 
     cJSON *cycle = cJSON_GetObjectItemCaseSensitive(json, "cycle");
     model->cycleActive = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cycle, "active"));
@@ -198,6 +216,17 @@ void cfw_battery_save(const char *boxId, cfw_battery_model_t *model)
         cJSON_AddNumberToObject(json, "restCharge", model->restCharge);
     }
 
+    cJSON *runs = cJSON_AddArrayToObject(json, "runs");
+    for (uint8_t i = 0; i < model->runs; i++)
+    {
+        cJSON *run = cJSON_CreateObject();
+        cJSON_AddNumberToObject(run, "sec", model->runSec[i]);
+        cJSON_AddNumberToObject(run, "time", (double)model->runTime[i]);
+        cJSON_AddItemToArray(runs, run);
+    }
+    cJSON_AddNumberToObject(json, "early", model->early);
+    cJSON_AddNumberToObject(json, "since", (double)model->since);
+
     cJSON *cycle = cJSON_AddObjectToObject(json, "cycle");
     cJSON_AddBoolToObject(cycle, "active", model->cycleActive);
     cJSON_AddNumberToObject(cycle, "from", model->cycleFrom);
@@ -252,10 +281,51 @@ cfw_battery_model_t *cfw_battery_load(const char *boxId)
     cfw_battery_model_init(model);
     if (!load_model(model, boxId))
     {
+        uint64_t since = model->since;
         cfw_battery_model_init(model);
+        model->since = since;
         learn_from_log(model, boxId);
     }
     return model;
+}
+
+static void test_state(cfw_box_t *box, cfw_battery_test_t test)
+{
+    static const char *names[] = {"none", "waiting", "running", "done", "ended on the charging station", "battery not full"};
+    box->test = test;
+    box->testTime = time(NULL);
+    TRACE_INFO("CFW: box %s: battery test: %s\r\n", box->id, names[test]);
+}
+
+/* the test after a report was fed to the model; learned: that report ended a discharge the model learned from */
+static void test_report(cfw_box_t *box, const cfw_battery_report_t *r, bool learned)
+{
+    if (r->implausible)
+    {
+        return;
+    }
+    if (box->test == CFW_TEST_WAITING && !r->station)
+    {
+        test_state(box, cfw_battery_model_full(box->batteryModel) ? CFW_TEST_RUNNING : CFW_TEST_NOT_FULL);
+        box->testPlayed = 0;
+    }
+    else if (box->test == CFW_TEST_RUNNING && (r->critical || r->station))
+    {
+        /* the last report before an empty box switches off can get lost: then the low-battery warning counts */
+        box->testSec = box->batteryModel->cycleUsedMs / 1000;
+        test_state(box, r->critical || learned ? CFW_TEST_DONE : CFW_TEST_CHARGED);
+    }
+}
+
+bool cfw_battery_test_due(cfw_box_t *box)
+{
+    time_t now = time(NULL);
+    if (box->test != CFW_TEST_RUNNING || !box->statusValid || box->status[0] >= 2 || now - box->testPlayed < TEST_PLAY_AGAIN)
+    {
+        return false;
+    }
+    box->testPlayed = now;
+    return true;
 }
 
 cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_battery_model_t **loaded)
@@ -271,11 +341,13 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
     }
     cfw_battery_report_t r;
     report_from_values(&r, box->battery[0], box->battery[1], uptimeMs, (uint64_t)time(NULL));
-    if (cfw_battery_model_report(box->batteryModel, &r, &box->batteryResult))
+    bool learned = cfw_battery_model_report(box->batteryModel, &r, &box->batteryResult);
+    if (learned)
     {
         TRACE_INFO("CFW: box %s: battery capacity and curve learned from a discharge (%u so far)\r\n", box->id, box->batteryModel->cycles);
     }
     box->batteryResultValid = true;
+    test_report(box, &r, learned);
 
     /* a copy to write outside the lock */
     cfw_battery_model_t *copy = osAllocMem(sizeof(cfw_battery_model_t));

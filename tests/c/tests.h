@@ -53,6 +53,7 @@ void test_cfw_battery_model_flat_middle(void);
 void test_cfw_battery_model_learns_low(void);
 void test_cfw_battery_model_adapts(void);
 void test_cfw_battery_model_start(void);
+void test_cfw_battery_model_full_run(void);
 void test_zip_write_stored(void);
 void test_error_text(void);
 void test_log_lock(void);

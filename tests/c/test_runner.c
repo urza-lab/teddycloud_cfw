@@ -51,6 +51,7 @@ static const test_case_t tests[] = {
     {"cfw_resume_model_global_off", test_cfw_resume_model_global_off},
     {"cfw_battery_model_report", test_cfw_battery_model_report},
     {"cfw_battery_model_start", test_cfw_battery_model_start},
+    {"cfw_battery_model_full_run", test_cfw_battery_model_full_run},
     {"cfw_battery_model_learns", test_cfw_battery_model_learns},
     {"cfw_battery_model_learns_partial", test_cfw_battery_model_learns_partial},
     {"cfw_battery_model_flat_middle", test_cfw_battery_model_flat_middle},

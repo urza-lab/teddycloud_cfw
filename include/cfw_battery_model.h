@@ -27,6 +27,10 @@
  * starts keeps saying that the count runs too fast or too slow: so it follows a cell that ages,
  * and a few days in the cold do not change it much.
  *
+ * A discharge in one go from full to the critical voltage (a battery test, or a long evening) gives
+ * the capacity alone: the curve needs starts after a pause. These full runs are kept, so the box shows
+ * how the battery ages, and a low-battery warning far earlier than counted is noted.
+ *
  * Pure logic without TeddyCloud dependencies, so that it can be tested on its
  * own.
  */
@@ -38,6 +42,8 @@
 #define CFW_BAT_LEVELS 11
 /* starts kept per discharge; more are thinned out to every other one */
 #define CFW_BAT_SAMPLES 64
+/* full runs kept, the oldest goes first */
+#define CFW_BAT_RUNS 12
 /* the charge is kept in millionths of the capacity */
 #define CFW_BAT_FULL 1000000u
 
@@ -62,6 +68,13 @@ typedef struct
     uint16_t cycleCount;
     uint16_t cycleMv[CFW_BAT_SAMPLES];
     uint32_t cycleAt[CFW_BAT_SAMPLES]; /* running time at that start, ms */
+
+    /* the measured runs from full to the critical voltage, the oldest first */
+    uint8_t runs;
+    uint32_t runSec[CFW_BAT_RUNS];
+    uint64_t runTime[CFW_BAT_RUNS]; /* when each ended */
+    uint8_t early;                  /* percent the last discharge was shorter than counted, 0: about as counted */
+    uint64_t since;                 /* the battery was replaced then: older reports are not its own; 0: never */
 
     /* the last report */
     bool lastValid;
@@ -89,9 +102,14 @@ typedef struct
     uint32_t remainingSec; /* running time left, 0 until learned */
     bool learned;          /* capacity and curve come from at least one discharge of this
                               box */
+    uint32_t capacitySec;  /* running time of a full battery, 0 until learned */
+    uint8_t health;        /* the last full run in percent of the longest one, 0 with fewer than two */
+    uint8_t early;         /* as in the model */
 } cfw_battery_result_t;
 
 void cfw_battery_model_init(cfw_battery_model_t *model);
+/* whether a discharge that begins now counts as one from full */
+bool cfw_battery_model_full(const cfw_battery_model_t *model);
 /* feeds one report; result may be NULL. Returns true when a discharge was
  * learned from. */
 bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_report_t *report, cfw_battery_result_t *result);

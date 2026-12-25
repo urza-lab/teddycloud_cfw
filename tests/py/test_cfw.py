@@ -1202,10 +1202,118 @@ def test_battery_report_shown_and_logged(box, box_id, start):
     sandbox = os.environ.get("TC_SANDBOX")
     if sandbox:
         model = json.load(open(os.path.join(sandbox, "config", "cfw", "battery", f"{box_id}.model.json")))
-        assert model["version"] == 5 and model["cycle"]["active"] is True and model["last"]["station"] is False
+        assert model["version"] == 6 and model["cycle"]["active"] is True and model["last"]["station"] is False
         # the last report is kept with the box state: shown again after a restart
         state = json.load(open(os.path.join(sandbox, "config", "cfw", "boxes", f"{box_id}.json")))
         assert state["battery"][0] == 3720 and state["batteryResult"]["percent"] == 12
+
+
+def test_battery_test_plays_until_the_box_is_empty(box, box_id, start):
+    """the test waits for the box to leave the charging station, plays by itself, again after a stream's end, and
+    ends at the critical voltage; the run is kept and gives the capacity; a new battery forgets it"""
+    set_setting("cfw.remote_control", True, box_id)
+    path = f"/api/cfw/battery/test?overlay={box_id}"
+    uptime = start.next()["uptime"]
+
+    def battery(mv, minutes=0, **flags):
+        frame = start.next()
+        frame["uptime"] = uptime + int(minutes * 60000)
+        box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(mv, **flags), **frame))
+
+    def state():
+        return api_json("GET", path)[1]
+
+    def idle_status():
+        return cfw.record(cfw.FUNC_STATUS, struct.pack("<9I", 0, 0, 0, 0, 0, 0, 6 | (15 << 8), 0, 0), **start.next())
+
+    def post(action):
+        status, text = api("POST", path, {"action": action})
+        return status, json.loads(text)
+
+    try:
+        send_hello(box, start)
+        assert post("newBattery")[0] == 200
+        since = state()["since"]
+        assert since > 0 and state()["runs"] == [] and "charge" not in state()
+        battery(3850, 0)
+        wait_until(lambda: state().get("charge") is not None)
+        status, answer = post("start")
+        assert status == 409 and answer["message"] == "the battery is not full"
+        battery(4700, 1, station=True)
+        wait_until(lambda: state()["station"])
+        status, answer = post("start")
+        assert status == 200 and answer["state"] == "waiting"
+        assert post("nonsense")[0] == 409
+        # lifted off half full: no test
+        battery(3850, 2)
+        wait_until(lambda: state()["state"] == "notFull")
+        # full: a new battery is taken at the voltage of its first start
+        assert post("newBattery")[0] == 200
+        battery(4700, 3, station=True)
+        wait_until(lambda: state()["station"])
+        assert post("start")[1]["state"] == "waiting"
+        box.rtnl(idle_status())
+        # the idle box is told to play the server's quiet noise
+        lifted = start.next()
+        lifted["uptime"] = uptime + 4 * 60000
+        sock = box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(4281), **lifted), keep_open=True)
+        try:
+            frames = []
+            reader = cfw.FrameReader(sock)
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or any((1, 71) in f for f in frames), timeout=10)
+            ruid = next(v for f in frames if (1, 71) in f for field, v in f if field == 3).hex()
+            assert api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]["source"] == "quiet://noise"
+            assert state()["state"] == "running" and state()["full"]
+        finally:
+            sock.close()
+        reports = []
+        for i in range(58):
+            frame = start.next()
+            frame["uptime"] = uptime + (6 + 10 * i) * 60000
+            reports.append(cfw.record(cfw.FUNC_BATTERY, cfw.battery(3850), **frame))
+        for i in range(0, 58, 29):
+            box.rtnl(*reports[i:i + 29])
+        battery(3590, 586, low=True, critical=True)
+        wait_until(lambda: state()["state"] == "done")
+        done = state()
+        assert done["sec"] // 60 == 582 and done["capacityMin"] == 582, done
+        assert len(done["runs"]) == 1 and done["runs"][0]["sec"] == done["sec"]
+        entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)["battery"]
+        assert entry["test"] == "done" and entry["capacityMin"] == 582 and entry["learned"] is True
+        assert post("newBattery")[1]["runs"] == [] and state()["state"] == "none"
+    finally:
+        post("cancel")
+
+
+@pytest.mark.skipif(not SANDBOX, reason="needs the server's config directory")
+def test_battery_run_in_the_log_counts_after_an_update():
+    """a model file of the version before is not read: a night in one go that it learned nothing from is learned
+    from the battery log; what came before the battery was replaced is left out"""
+    folder = Path(SANDBOX) / "config" / "cfw" / "battery"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def line(t, mv, station, low, critical, uptime):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        return f"{stamp},{mv},{station},{low},{critical},0,1,2,2,0,10000,{uptime},1798156207\n"
+
+    for mac, since, runs in (("deadbeefc0a1", 0, 1), ("deadbeefc0a2", int(time.time()) - 60, 0)):
+        t = int(time.time()) - 40000
+        log = "time,mv,station,low,critical,implausible,reason,state,step,headphones,adc,uptime_ms,build\n"
+        log += line(t, 4723, 1, 0, 0, 1464508)
+        t += 120
+        for i in range(281):
+            mv = 4281 - i * 2 if i < 200 else 3820 - (i - 200)
+            log += line(t + 10 + i * 122, mv, 0, int(i > 270), int(i == 280), 10000 + i * 122000)
+        (folder / f"{mac}.csv").write_text(log)
+        (folder / f"{mac}.model.json").write_text(json.dumps({"version": 5, "cycles": 0, "capacity": 25382, "since": since}))
+        runner = Box(mac, SANDBOX, BASE.hostname, HTTPS_API_PORT, user_agent=CFW_AGENT, headers={"X-CFW-Build": str(BUILD)})
+        try:
+            assert runner.request("GET", "/v1/time")[0] == 200
+            answer = api_json("GET", f"/api/cfw/battery/test?overlay={mac}")[1]
+            assert len(answer["runs"]) == runs and answer["since"] == since, answer
+            assert answer.get("capacityMin") == (280 * 122 // 60 if runs else None), answer
+        finally:
+            runner.close()
 
 
 def test_tag_record_names_the_tonie(box, box_id, start):

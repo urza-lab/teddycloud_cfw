@@ -675,7 +675,18 @@ static void box_load(cfw_box_t *box)
         box->batteryResult.charging = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result, "charging"));
         box->batteryResult.remainingSec = json_number(result, "remainingSec");
         box->batteryResult.learned = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result, "learned"));
+        box->batteryResult.capacitySec = json_number(result, "capacitySec");
+        box->batteryResult.health = json_number(result, "health");
+        box->batteryResult.early = json_number(result, "early");
         box->batteryResultValid = true;
+    }
+    cJSON *test = cJSON_GetObjectItemCaseSensitive(json, "batteryTest");
+    uint32_t testState = json_number(test, "state");
+    if (testState <= CFW_TEST_NOT_FULL)
+    {
+        box->test = testState;
+        box->testTime = json_number(test, "time");
+        box->testSec = json_number(test, "sec");
     }
     box->globalTimestamp = json_number(json, "globalTimestamp");
     box->globalOrigin = json_number(json, "globalOrigin");
@@ -809,6 +820,16 @@ void cfw_box_save(cfw_box_t *box)
         cJSON_AddBoolToObject(result, "charging", box->batteryResult.charging);
         cJSON_AddNumberToObject(result, "remainingSec", box->batteryResult.remainingSec);
         cJSON_AddBoolToObject(result, "learned", box->batteryResult.learned);
+        cJSON_AddNumberToObject(result, "capacitySec", box->batteryResult.capacitySec);
+        cJSON_AddNumberToObject(result, "health", box->batteryResult.health);
+        cJSON_AddNumberToObject(result, "early", box->batteryResult.early);
+    }
+    if (box->test != CFW_TEST_NONE)
+    {
+        cJSON *test = cJSON_AddObjectToObject(json, "batteryTest");
+        cJSON_AddNumberToObject(test, "state", box->test);
+        cJSON_AddNumberToObject(test, "time", (double)box->testTime);
+        cJSON_AddNumberToObject(test, "sec", box->testSec);
     }
     cJSON_AddNumberToObject(json, "globalTimestamp", box->globalTimestamp);
     cJSON_AddNumberToObject(json, "globalOrigin", box->globalOrigin);
@@ -1620,6 +1641,7 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     cfw_battery_model_t *batteryModel = NULL;
     cfw_battery_result_t batteryResult = {0};
     bool statusReport = false;
+    bool testPlay = false;
     bool goodbye = false;
     uint32_t status[sizeof(((cfw_box_t *)0)->status) / sizeof(uint32_t)];
     uint32_t battery[5];
@@ -1802,6 +1824,7 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             }
             osMemcpy(status, box->status, sizeof(status));
             statusReport = true;
+            testPlay = cfw_battery_test_due(box);
             eventName = "cfw-status";
             osSnprintf(event, sizeof(event), "{\"box\":\"%s\",\"state\":%" PRIu32 "}", box->id, box->status[0]);
         }
@@ -1848,6 +1871,7 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
             batteryModel = cfw_battery_update(box, log2->uptime, &loadedModel);
             batteryResult = box->batteryResult;
             osMemcpy(battery, box->battery, sizeof(battery));
+            testPlay = cfw_battery_test_due(box);
             cfw_box_save(box);
             osStrncpy(boxId, box->id, sizeof(boxId) - 1);
             boxId[sizeof(boxId) - 1] = 0;
@@ -1902,6 +1926,10 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     {
         cfw_battery_save(boxId, batteryModel);
         cfw_mqtt_battery(client_ctx, battery[0], &batteryResult);
+    }
+    if (testPlay)
+    {
+        cfw_battery_test_play(settings);
     }
     if (globalLength > 0)
     {

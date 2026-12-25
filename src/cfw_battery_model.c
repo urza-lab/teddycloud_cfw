@@ -5,7 +5,9 @@
 /* until learned: the middle of the boxes measured, a good and an aged cell */
 static const uint16_t default_curve[CFW_BAT_LEVELS] = {4170, 4050, 3990, 3945, 3900, 3865, 3830, 3795, 3755, 3710, 3650};
 #define DEFAULT_CAPACITY (7u * 3600u)
-#define CAPACITY_MIN (2u * 3600u)
+#define CAPACITY_MIN 1800u /* a worn cell may last less than an hour */
+/* a shorter one is only believed from a full run in one go */
+#define CAPACITY_MIN_PARTIAL (2u * 3600u)
 #define CAPACITY_MAX (30u * 3600u)
 /* an empty cell is full after this long on the charger */
 #define CHARGE_SEC (3u * 3600u)
@@ -50,7 +52,9 @@ static const uint16_t default_curve[CFW_BAT_LEVELS] = {4170, 4050, 3990, 3945, 3
 #define LOW_LEFT (CFW_BAT_FULL / 5)
 /* a discharge to the critical voltage is learned from when it began above this */
 #define LEARN_FROM_CRITICAL (CFW_BAT_FULL / 2)
-#define LEARN_MIN_SAMPLES 3
+#define LEARN_MIN_SAMPLES 3 /* for the curve */
+/* the low-battery warning came this much of the capacity earlier than counted */
+#define EARLY_MIN 20
 /* a start after this much was counted since the start before moves the capacity, by this share of what it is off */
 #define ADAPT_MIN_USED (CFW_BAT_FULL / 10)
 #define ADAPT_PERCENT 4
@@ -99,6 +103,34 @@ static void spread_add(cfw_battery_model_t *model, uint64_t error)
     model->spread = spread < CFW_BAT_FULL / 2 ? (uint32_t)spread : CFW_BAT_FULL / 2;
 }
 
+bool cfw_battery_model_full(const cfw_battery_model_t *model)
+{
+    return model->chargeValid && model->charge >= LEARN_FROM;
+}
+
+static void run_add(cfw_battery_model_t *model, uint32_t seconds, uint64_t time)
+{
+    if (model->runs == CFW_BAT_RUNS)
+    {
+        memmove(&model->runSec[0], &model->runSec[1], sizeof(model->runSec) - sizeof(model->runSec[0]));
+        memmove(&model->runTime[0], &model->runTime[1], sizeof(model->runTime) - sizeof(model->runTime[0]));
+        model->runs--;
+    }
+    model->runSec[model->runs] = seconds;
+    model->runTime[model->runs++] = time;
+}
+
+/* the last full run in percent of the longest */
+static uint8_t health(const cfw_battery_model_t *model)
+{
+    uint32_t best = 0;
+    for (uint8_t i = 0; i < model->runs; i++)
+    {
+        best = model->runSec[i] > best ? model->runSec[i] : best;
+    }
+    return model->runs < 2 || best == 0 ? 0 : (uint8_t)((uint64_t)model->runSec[model->runs - 1] * 100 / best);
+}
+
 uint8_t cfw_battery_model_percent(const cfw_battery_model_t *model, uint16_t mv)
 {
     return (uint8_t)((curve_charge(model, mv) + CFW_BAT_FULL / 200) / (CFW_BAT_FULL / 100));
@@ -122,18 +154,20 @@ static void cycle_add(cfw_battery_model_t *model, uint16_t mv)
 
 /* the capacity and the curve from the recorded discharge, when it covers enough
  * of it */
-static bool cycle_learn(cfw_battery_model_t *model, bool critical)
+static bool cycle_learn(cfw_battery_model_t *model, bool critical, uint64_t time)
 {
     uint16_t n = model->cycleCount;
     uint32_t from = critical ? LEARN_FROM_CRITICAL : LEARN_FROM;
-    bool usable = model->cycleActive && model->cycleFrom >= from && n >= LEARN_MIN_SAMPLES;
+    bool full = model->cycleFrom >= LEARN_FROM;
+    /* in one go from full there is one start only: the capacity counts, the curve stays */
+    bool usable = model->cycleActive && model->cycleFrom >= from && (n >= LEARN_MIN_SAMPLES || (full && (critical || model->cycleLowMs)));
     model->cycleActive = false;
     if (!usable)
     {
         return false;
     }
     /* a discharge that did not begin full ran this part of the capacity */
-    uint32_t began = model->cycleFrom >= LEARN_FROM ? CFW_BAT_FULL : model->cycleFrom;
+    uint32_t began = full ? CFW_BAT_FULL : model->cycleFrom;
     uint64_t capacityMs = (uint64_t)model->cycleUsedMs * CFW_BAT_FULL / began;
     uint64_t notRun = capacityMs - model->cycleUsedMs;
     uint32_t weight = model->measured == 0 ? 100 : model->measured == 1 ? 50
@@ -153,12 +187,12 @@ static bool cycle_learn(cfw_battery_model_t *model, bool critical)
         weight = 100 / (model->cycles + 2);
         weight = weight < 25 ? 25 : weight;
     }
-    if (capacityMs < CAPACITY_MIN * 1000ull || capacityMs > CAPACITY_MAX * 1000ull)
+    if (capacityMs < (critical && full ? CAPACITY_MIN : CAPACITY_MIN_PARTIAL) * 1000ull || capacityMs > CAPACITY_MAX * 1000ull)
     {
         return false;
     }
 
-    for (uint32_t i = 0, j = 0; i < CFW_BAT_LEVELS; i++)
+    for (uint32_t i = 0, j = 0; n >= LEARN_MIN_SAMPLES && i < CFW_BAT_LEVELS; i++)
     {
         if (capacityMs * i / 10 < notRun)
         {
@@ -190,6 +224,10 @@ static bool cycle_learn(cfw_battery_model_t *model, bool critical)
     model->capacity = (uint32_t)(((uint64_t)model->capacity * (100 - weight) + capacityMs / 1000 * weight) / 100);
     model->cycles++;
     model->measured += critical ? 1 : 0;
+    if (critical && full)
+    {
+        run_add(model, model->cycleUsedMs / 1000, time);
+    }
     return true;
 }
 
@@ -276,7 +314,7 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
     if (report->station)
     {
         /* charging: the recorded discharge ends here */
-        learnedNow = cycle_learn(model, false);
+        learnedNow = cycle_learn(model, false, report->time);
         charge_for(model, model->lastValid && (model->lastStation || sameStart) ? pause : 0);
     }
     else
@@ -287,7 +325,7 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
             /* charged while off: the box reports nothing then, but it was there or
              * starts much higher */
             charged = true;
-            learnedNow = cycle_learn(model, false);
+            learnedNow = cycle_learn(model, false, report->time);
             charge_for(model, pause);
         }
         else if (!sameStart && model->lastValid && !model->lastStation)
@@ -345,6 +383,9 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
         if (report->low && model->cycleLowMs == 0)
         {
             model->cycleLowMs = model->cycleUsedMs;
+            /* a fifth is left at the warning: more than that by the count is what the battery lacks */
+            uint32_t missing = model->charge > LOW_LEFT ? (model->charge - LOW_LEFT) / (CFW_BAT_FULL / 100) : 0;
+            model->early = model->measured && missing >= EARLY_MIN ? (uint8_t)missing : 0;
         }
         if (report->low && model->charge > LOW_MAX)
         {
@@ -357,7 +398,7 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
             model->charge = 0;
             model->spread = 0;
             model->restValid = false;
-            learnedNow = cycle_learn(model, true) || learnedNow;
+            learnedNow = cycle_learn(model, true, report->time) || learnedNow;
         }
         else if (model->charge < CFW_BAT_FULL / 100)
         {
@@ -376,6 +417,9 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
     model->lastUptimeMs = report->uptimeMs;
     model->lastTime = report->time;
     out.learned = model->cycles > 0;
+    out.capacitySec = model->cycles ? model->capacity : 0;
+    out.health = health(model);
+    out.early = model->early;
     if (result != NULL)
     {
         *result = out;

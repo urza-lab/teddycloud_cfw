@@ -307,6 +307,9 @@ static void push_file(uint64_t ruid, const uint8_t *file, size_t fileLength)
     }
 }
 
+/* by cfw_battery_test_t */
+static const char *const battery_test_names[] = {"none", "waiting", "running", "done", "charged", "notFull"};
+
 error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     if (!get_settings()->cfw.enabled)
@@ -376,6 +379,7 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
             cJSON_AddBoolToObject(battery, "implausible", (box.battery[1] >> 3) & 1);
             cJSON_AddNumberToObject(battery, "reason", box.battery[2]);
             cJSON_AddNumberToObject(battery, "time", (double)box.batteryTime);
+            cJSON_AddStringToObject(battery, "test", battery_test_names[box.test]);
             if (box.batteryResultValid)
             {
                 if (box.batteryResult.percent >= 0)
@@ -387,6 +391,12 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
                     cJSON_AddNumberToObject(battery, "remainingMin", box.batteryResult.remainingSec / 60);
                 }
                 cJSON_AddBoolToObject(battery, "learned", box.batteryResult.learned);
+                if (box.batteryResult.capacitySec)
+                {
+                    cJSON_AddNumberToObject(battery, "capacityMin", box.batteryResult.capacitySec / 60);
+                }
+                cJSON_AddNumberToObject(battery, "health", box.batteryResult.health);
+                cJSON_AddNumberToObject(battery, "early", box.batteryResult.early);
             }
         }
         cJSON *cfw = cJSON_AddObjectToObject(entry, "settings");
@@ -455,6 +465,165 @@ error_t handleApiCfwResumeChoose(HttpConnection *connection, const char_t *uri, 
         sse_sendEvent("cfw-resume", branch, true);
     }
     return chosen ? send_message(connection, 200, "OK") : send_message(connection, 409, "no such conflict");
+}
+
+/* the state of the battery test, the full runs measured so far and what they say about the battery */
+static error_t send_battery_test(HttpConnection *connection, const cfw_box_t *box, const cfw_battery_model_t *model)
+{
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "ok", true);
+    cJSON_AddStringToObject(json, "state", battery_test_names[box->test]);
+    cJSON_AddNumberToObject(json, "time", (double)box->testTime);
+    cJSON_AddNumberToObject(json, "sec", box->test == CFW_TEST_RUNNING ? model->cycleUsedMs / 1000 : box->testSec);
+    cJSON_AddBoolToObject(json, "playing", box->statusValid && box->status[0] >= 2);
+    cJSON_AddBoolToObject(json, "station", box->batteryValid && (box->battery[1] & 1));
+    cJSON_AddBoolToObject(json, "full", cfw_battery_model_full(model));
+    if (model->chargeValid)
+    {
+        cJSON_AddNumberToObject(json, "charge", model->charge / (CFW_BAT_FULL / 100));
+    }
+    if (model->cycles)
+    {
+        cJSON_AddNumberToObject(json, "capacityMin", model->capacity / 60);
+    }
+    cJSON_AddNumberToObject(json, "health", box->batteryResult.health);
+    cJSON_AddNumberToObject(json, "early", model->early);
+    cJSON_AddNumberToObject(json, "since", (double)model->since);
+    cJSON *runs = cJSON_AddArrayToObject(json, "runs");
+    for (uint8_t i = 0; i < model->runs; i++)
+    {
+        cJSON *run = cJSON_CreateObject();
+        cJSON_AddNumberToObject(run, "sec", model->runSec[i]);
+        cJSON_AddNumberToObject(run, "time", (double)model->runTime[i]);
+        cJSON_AddItemToArray(runs, run);
+    }
+    return send_json(connection, json, 200);
+}
+
+/* the battery test: GET its state; POST action start, cancel or newBattery (what was learned is another battery's) */
+error_t handleApiCfwBatteryTest(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    if (!get_settings()->cfw.enabled)
+    {
+        return send_disabled(connection);
+    }
+    settings_t *settings = query_box(queryString);
+    if (settings == NULL)
+    {
+        return send_message(connection, 404, "box not found");
+    }
+    const char *action = NULL;
+    cJSON *json = NULL;
+    if (!osStrcasecmp(connection->request.method, "POST"))
+    {
+        json = read_body_json(connection);
+        action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "action"));
+        action = action ? action : "";
+    }
+    cfw_lock();
+    cfw_box_t *box = cfw_box_get(settings);
+    char id[sizeof(box->id)] = "";
+    if (box != NULL && box->batteryModel == NULL)
+    {
+        osStrcpy(id, box->id);
+    }
+    cfw_unlock();
+    /* outside the lock: it may learn from a long battery log */
+    cfw_battery_model_t *loaded = id[0] ? cfw_battery_load(id) : NULL;
+
+    const char *error = NULL;
+    bool play = false;
+    bool stop = false;
+    cfw_battery_model_t *save = NULL;
+    cfw_battery_model_t model;
+    cfw_box_t copy;
+    cfw_lock();
+    box = cfw_box_get(settings);
+    if (box != NULL && box->batteryModel == NULL)
+    {
+        box->batteryModel = loaded;
+        loaded = NULL;
+    }
+    if (box == NULL || box->batteryModel == NULL)
+    {
+        error = "out of memory";
+    }
+    else if (action != NULL && !osStrcmp(action, "start"))
+    {
+        bool station = box->battery[1] & 1;
+        if (!cfw_enabled(settings) || !settings->cfw.remote_control)
+        {
+            error = "remote control is switched off for this box";
+        }
+        else if (!box->helloValid || !cfw_box_online(box))
+        {
+            error = "the box is not online";
+        }
+        else if (!(box->capabilities & CFW_CAP_REMOTE) || !(box->capabilities & CFW_CAP_BATTERY) || !box->batteryValid)
+        {
+            error = "the firmware of the box has no battery test";
+        }
+        else if (!station && !cfw_battery_model_full(box->batteryModel))
+        {
+            error = "the battery is not full";
+        }
+        else
+        {
+            box->test = station ? CFW_TEST_WAITING : CFW_TEST_RUNNING;
+            box->testTime = time(NULL);
+            box->testSec = 0;
+            box->testPlayed = 0;
+            play = cfw_battery_test_due(box);
+            cfw_box_save(box);
+        }
+    }
+    else if (action != NULL && !osStrcmp(action, "cancel"))
+    {
+        stop = box->test == CFW_TEST_RUNNING && box->streamRuid != 0 && box->remoteRuid == box->streamRuid;
+        box->test = CFW_TEST_NONE;
+        cfw_box_save(box);
+    }
+    else if (action != NULL && !osStrcmp(action, "newBattery"))
+    {
+        cfw_battery_model_init(box->batteryModel);
+        box->batteryModel->since = (uint64_t)time(NULL);
+        box->batteryResultValid = false;
+        osMemset(&box->batteryResult, 0, sizeof(box->batteryResult));
+        box->test = CFW_TEST_NONE;
+        cfw_box_save(box);
+        save = osAllocMem(sizeof(*save));
+        if (save != NULL)
+        {
+            osMemcpy(save, box->batteryModel, sizeof(*save));
+        }
+    }
+    else if (action != NULL)
+    {
+        error = "unknown command";
+    }
+    if (error == NULL)
+    {
+        copy = *box;
+        model = *box->batteryModel;
+        osStrcpy(id, box->id);
+    }
+    cfw_unlock();
+    osFreeMem(loaded);
+    cJSON_Delete(json);
+    if (save != NULL)
+    {
+        cfw_battery_save(id, save);
+    }
+    if (play)
+    {
+        cfw_battery_test_play(settings);
+    }
+    if (stop)
+    {
+        char message[128];
+        cfw_remote_send(settings, CFW_CMD_STOP, NULL, 0, message, sizeof(message));
+    }
+    return error ? send_message(connection, 409, error) : send_battery_test(connection, &copy, &model);
 }
 
 /* the battery log of a box as CSV */
@@ -836,21 +1005,11 @@ void cfw_delete_virtual(settings_t *settings, uint64_t value)
     osFreeMem(contentPath);
 }
 
-/* a hidden stream tonie of its own per play of a URL, so the box never continues an older stream it holds
+/* a hidden stream tonie of its own per play, so the box never continues an older stream it holds
    under that RUID; the one of the box's previous play is deleted */
-static uint_t virtual_stream(HttpConnection *connection, settings_t *settings, const char *url, uint8_t args[8], char *message, size_t messageSize)
+static void stream_tonie(settings_t *settings, const char *url, uint8_t args[8])
 {
     static uint32_t lastId;
-    if (osStrstr(url, "://") == NULL)
-    {
-        osSnprintf(message, messageSize, "url invalid");
-        return 400;
-    }
-    if (!web_acl_source_allowed(connection, url))
-    {
-        osSnprintf(message, messageSize, "only an admin may play a URL");
-        return 403;
-    }
     cfw_lock();
     uint32_t id = (uint32_t)time(NULL);
     if (id <= lastId)
@@ -887,6 +1046,21 @@ static uint_t virtual_stream(HttpConnection *connection, settings_t *settings, c
     {
         cfw_delete_virtual(settings, previous);
     }
+}
+
+static uint_t virtual_stream(HttpConnection *connection, settings_t *settings, const char *url, uint8_t args[8], char *message, size_t messageSize)
+{
+    if (osStrstr(url, "://") == NULL)
+    {
+        osSnprintf(message, messageSize, "url invalid");
+        return 400;
+    }
+    if (!web_acl_source_allowed(connection, url))
+    {
+        osSnprintf(message, messageSize, "only an admin may play a URL");
+        return 403;
+    }
+    stream_tonie(settings, url, args);
     return 200;
 }
 
@@ -919,6 +1093,22 @@ static bool prepare_stream(settings_t *settings, const uint8_t args[8])
     client_ctx_t ctx = {.settings = settings, .state = get_toniebox_state_id(settings->internal.overlayNumber)};
     stream_ram_prepare(&ctx, ruid);
     return true;
+}
+
+void cfw_battery_test_play(settings_t *settings)
+{
+    uint8_t args[8];
+    char message[128];
+    stream_tonie(settings, TONIEFILE_QUIET_SOURCE, args);
+    bool prepared = prepare_stream(settings, args);
+    if (cfw_remote_send(settings, CFW_CMD_PLAY, args, sizeof(args), message, sizeof(message)) != 200)
+    {
+        TRACE_WARNING("CFW: battery test: the box does not play: %s\r\n", message);
+        if (prepared)
+        {
+            stream_ram_cancel(&get_toniebox_state_id(settings->internal.overlayNumber)->box.stream_ctx, NULL);
+        }
+    }
 }
 
 error_t handleApiCfwRemote(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)

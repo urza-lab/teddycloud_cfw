@@ -755,7 +755,11 @@ FILE *ffmpeg_decode_audio_start_skip(const char *input_source, size_t skip_secon
     }
 
     int written;
-    if (skip_bytes == 0)
+    if (!osStrcmp(input_source, TONIEFILE_QUIET_SOURCE))
+    {
+        written = snprintf(ffmpeg_command, sizeof(ffmpeg_command), "ffmpeg -f lavfi -i anoisesrc=color=brown:amplitude=0.002:sample_rate=48000 -f s16le -acodec pcm_s16le -ar 48000 -ac 2 -");
+    }
+    else if (skip_bytes == 0)
     {
         written = snprintf(ffmpeg_command, sizeof(ffmpeg_command), "ffmpeg -i %s -f s16le -acodec pcm_s16le -ar 48000 -ac 2 -ss %" PRIuSIZE " -", quoted_source, skip_seconds);
     }

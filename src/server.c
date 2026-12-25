@@ -201,6 +201,7 @@ request_type_t request_paths[] = {
     {REQ_POST, "/api/cfw/remote", SERTY_WEB, &handleApiCfwRemote},
     {REQ_GET, "/api/cfw/status", SERTY_WEB, &handleApiCfwStatus},
     {REQ_GET, "/api/cfw/boxHost", SERTY_WEB, &handleApiCfwBoxHost},
+    {REQ_ANY, "/api/cfw/battery/test", SERTY_WEB, &handleApiCfwBatteryTest}, /* before its prefix */
     {REQ_GET, "/api/cfw/battery", SERTY_WEB, &handleApiCfwBattery},
     {REQ_GET, "/api/cfw/resume", SERTY_WEB, &handleApiCfwResume},
     {REQ_POST, "/api/cfw/resume/choose", SERTY_WEB, &handleApiCfwResumeChoose},

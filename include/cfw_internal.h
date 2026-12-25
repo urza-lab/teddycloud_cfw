@@ -77,6 +77,16 @@ typedef struct
     time_t queued;
 } cfw_remote_t;
 
+typedef enum
+{
+    CFW_TEST_NONE,
+    CFW_TEST_WAITING,  /* on the charging station: starts once the box is lifted off */
+    CFW_TEST_RUNNING,
+    CFW_TEST_DONE,
+    CFW_TEST_CHARGED,  /* ended early: the box went to the charging station */
+    CFW_TEST_NOT_FULL, /* the battery was not full when the box was lifted off */
+} cfw_battery_test_t;
+
 typedef struct
 {
     bool loaded;
@@ -155,6 +165,11 @@ typedef struct
     cfw_battery_model_t *batteryModel;
     bool batteryResultValid;
     cfw_battery_result_t batteryResult;
+    /* the battery test (cfw_battery.c): from full until the box switches itself off */
+    cfw_battery_test_t test;
+    time_t testTime;    /* when it came to that state */
+    uint32_t testSec;   /* running time measured, once done */
+    time_t testPlayed;  /* the last play command of the test */
 } cfw_box_t;
 
 typedef struct
@@ -215,6 +230,10 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
 /* outside the lock: writes the copy and frees it */
 void cfw_battery_save(const char *boxId, cfw_battery_model_t *model);
 void cfw_battery_free(cfw_box_t *box);
+/* under the lock: the running test wants the idle box to play; true once, then not again for a while */
+bool cfw_battery_test_due(cfw_box_t *box);
+/* plays the test's quiet noise on the box (cfw_api.c); not under the lock */
+void cfw_battery_test_play(settings_t *settings);
 bool cfw_write_file(const char *path, const void *data, size_t length);
 char *cfw_dir(const char *base, const char *sub);
 

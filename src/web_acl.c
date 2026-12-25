@@ -994,6 +994,7 @@ static const route_policy_t policies[] = {
     {"/api/cfw/tag", P_TONIE_Q, "tonie.edit", 0, "POST"},
     {"/api/cfw/remote", P_BOX, "box.cfw", 0, NULL},
     {"/api/cfw/status", P_BOX, "box.view", 0, NULL},
+    {"/api/cfw/battery/test", P_BOX, "box.cfw", 0, "POST"},
     {"/api/cfw/battery", P_BOX, "box.view", 0, NULL},
     {"/api/cfw/resume/choose", P_TONIE_Q, "tonie.edit", 0, "POST"},
     {"/api/cfw/resume", P_HANDLER, NULL, 0, NULL},

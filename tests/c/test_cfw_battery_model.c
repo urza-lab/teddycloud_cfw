@@ -270,3 +270,67 @@ void test_cfw_battery_model_learns_low(void)
     assert(m.cycles == 1 && m.measured == 0);
     assert(m.capacity > 5 * 3600 && m.capacity < 6 * 3600 + 300);
 }
+
+/* runs on until the box switches itself off, with the warnings of the firmware; returns whether it was learned */
+static bool run_empty(cfw_battery_model_t *m, uint32_t minutes)
+{
+    run(m, 3850, minutes - 60);
+    cfw_battery_report_t p = report(3660, m->lastUptimeMs + 58 * 60000);
+    for (uint32_t i = 0; i < 29; i++)
+    {
+        p = report(3690, m->lastUptimeMs + 120000);
+        cfw_battery_model_report(m, &p, NULL);
+    }
+    p = report(3660, m->lastUptimeMs + 60000);
+    p.low = true;
+    cfw_battery_model_report(m, &p, NULL);
+    p = report(3590, m->lastUptimeMs + 60000);
+    p.low = p.critical = true;
+    return cfw_battery_model_report(m, &p, NULL);
+}
+
+/* one run in one go from full, as a battery test does it: the capacity is learned, each run is kept */
+void test_cfw_battery_model_full_run(void)
+{
+    cfw_battery_model_t m;
+    cfw_battery_model_init(&m);
+    boot = last = 1798000000;
+    start(&m, 0, 3900);
+    on_charger(&m);
+    assert(!cfw_battery_model_full(&m));
+    start(&m, 4 * 3600, 4281);
+    assert(cfw_battery_model_full(&m));
+    uint16_t middle = m.curve[5];
+    assert(run_empty(&m, 570));
+    assert(m.measured == 1 && m.runs == 1);
+    assert(m.capacity > 560 * 60 && m.capacity < 575 * 60);
+    assert(m.curve[5] == middle); /* one start says nothing about the curve */
+    assert(m.runTime[0] == last && m.runSec[0] / 60 >= 560);
+
+    /* the same again a year later, but the battery lasts half as long: the warning comes early */
+    on_charger(&m);
+    cfw_battery_result_t r;
+    start(&m, 4 * 3600, 4281);
+    assert(run_empty(&m, 285));
+    cfw_battery_report_t p = report(3590, m.lastUptimeMs + 1000);
+    cfw_battery_model_report(&m, &p, &r);
+    assert(m.runs == 2 && r.health >= 47 && r.health <= 52);
+    assert(r.early >= 20 && r.early <= 40);
+    assert(r.capacitySec > 285 * 60 && r.capacitySec < 570 * 60);
+
+    /* a run that did not begin full is no full run */
+    on_charger(&m);
+    start(&m, 3600, 4000);
+    assert(!cfw_battery_model_full(&m));
+    run_empty(&m, 200);
+    assert(m.runs == 2);
+
+    /* only the last ones are kept */
+    for (int i = 0; i < CFW_BAT_RUNS + 2; i++)
+    {
+        on_charger(&m);
+        start(&m, 4 * 3600, 4281);
+        assert(run_empty(&m, 300 + i * 10));
+    }
+    assert(m.runs == CFW_BAT_RUNS && m.runSec[CFW_BAT_RUNS - 1] / 60 > m.runSec[0] / 60 + 100);
+}
