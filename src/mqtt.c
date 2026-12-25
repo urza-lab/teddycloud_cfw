@@ -57,7 +57,7 @@ typedef struct
     bool retain;
 } mqtt_tx_buffer;
 
-#define MQTT_TX_BUFFERS 1024
+#define MQTT_TX_BUFFERS 2048
 mqtt_tx_buffer mqtt_tx_buffers[MQTT_TX_BUFFERS];
 
 char *mqtt_settingname_clean(const char *str)
