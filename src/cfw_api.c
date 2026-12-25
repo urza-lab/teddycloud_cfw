@@ -101,6 +101,16 @@ static cJSON *read_body_json(HttpConnection *connection)
     return json;
 }
 
+/* reads the body of a request that needs none: left unread it would be taken for the start of the
+   next request on the connection, which then fails with 404 */
+static void skip_body(HttpConnection *connection)
+{
+    if (connection->request.byteCount > 0)
+    {
+        cJSON_Delete(read_body_json(connection));
+    }
+}
+
 /* a whole number from 0 to max */
 static bool json_uint(const cJSON *item, uint32_t max, uint32_t *value)
 {
@@ -445,6 +455,7 @@ error_t handleApiCfwResumeChoose(HttpConnection *connection, const char_t *uri, 
     {
         return send_disabled(connection);
     }
+    skip_body(connection);
     uint64_t ruid;
     char branch[8];
     if (!query_ruid(queryString, &ruid) || !queryGet(queryString, "branch", branch, sizeof(branch)))
@@ -1610,6 +1621,7 @@ error_t handleApiCfwFirmwareGithub(HttpConnection *connection, const char_t *uri
     {
         return send_disabled(connection);
     }
+    skip_body(connection);
     char message[256];
     error_t err = cfw_github_check(message, sizeof(message));
     return send_message(connection, err == NO_ERROR ? 200 : 502, message);
@@ -1621,6 +1633,7 @@ error_t handleApiCfwPurge(HttpConnection *connection, const char_t *uri, const c
     {
         return send_disabled(connection);
     }
+    skip_body(connection);
     cfw_purge_result_t result;
     if (!cfw_purge(&result))
     {

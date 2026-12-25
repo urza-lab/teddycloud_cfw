@@ -1658,6 +1658,23 @@ def test_text_setting_can_be_emptied():
         reset_setting("cfw.firmware.github_repo")
 
 
+def test_a_body_not_needed_does_not_break_the_next_request():
+    # behind a reverse proxy the next request, of whatever page, comes on the same connection
+    for path in ("/api/cfw/firmware/github", "/api/cfw/purge", "/api/cfw/resume/choose?ruid=none&branch=0"):
+        conn = http.client.HTTPConnection(BASE.hostname, BASE.port, timeout=30)
+        try:
+            conn.request("POST", path, "{}", {"Content-Type": "application/json"})
+            conn.getresponse().read()
+            sock = conn.sock
+            conn.request("GET", "/api/cfw/firmware")
+            response = conn.getresponse()
+            response.read()
+            assert sock is not None and conn.sock is sock, "not the same connection"
+            assert response.status == 200, path
+        finally:
+            conn.close()
+
+
 def test_github_needs_a_repository():
     status, result = api_json("POST", "/api/cfw/firmware/github")
     assert status == 502 and "repository" in result["message"]
