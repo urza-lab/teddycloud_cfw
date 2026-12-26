@@ -170,6 +170,8 @@ typedef struct
     time_t testTime;    /* when it came to that state */
     uint32_t testSec;   /* running time measured, once done */
     time_t testPlayed;  /* the last play command of the test */
+    time_t idleSince;   /* since when the box plays nothing, by its status records */
+    time_t playSent;    /* the last play command, whoever sent it */
     /* the SD card: the last report, and its failed transfers added up over the starts of the box */
     bool cardValid;
     uint32_t cardTotal; /* MB */

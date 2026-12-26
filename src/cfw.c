@@ -1878,9 +1878,14 @@ void cfw_rtnl_record(client_ctx_t *client_ctx, const TonieRtnlLog2 *log2)
     case CFW_FUNC_STATUS:
         if (length >= sizeof(box->status))
         {
+            bool wasIdle = box->statusValid && box->status[0] < 2;
             for (size_t i = 0; i < sizeof(box->status) / sizeof(box->status[0]); i++)
             {
                 box->status[i] = cfw_le32(&payload[4 * i]);
+            }
+            if (!wasIdle)
+            {
+                box->idleSince = time(NULL);
             }
             box->statusValid = true;
             box->statusTime = time(NULL);
@@ -2067,6 +2072,10 @@ bool cfw_remote_queue(cfw_box_t *box, uint8_t command, const uint8_t *args, size
     entry->command = command;
     entry->argsLength = argsLength;
     entry->queued = time(NULL);
+    if (command == CFW_CMD_PLAY)
+    {
+        box->playSent = entry->queued;
+    }
     if (argsLength > 0)
     {
         osMemcpy(entry->args, args, argsLength);
@@ -2220,6 +2229,7 @@ void cfw_rtnl_poll(HttpConnection *connection, bool received)
     uint8_t frame[CFW_REMOTE_ARGS_MAX + 16];
     size_t frameLength = 0;
     cfw_remote_t sent = {.command = CFW_CMD_SYNC};
+    bool testPlay = false;
 
     cfw_lock();
     cfw_box_t *box = cfw_box_get(settings);
@@ -2236,9 +2246,16 @@ void cfw_rtnl_poll(HttpConnection *connection, bool received)
         if (box->connection == connection)
         {
             frameLength = next_frame(box, settings, received, frame, &sent);
+            /* the box went idle a while ago and sends nothing now: the battery test goes on */
+            testPlay = frameLength == 0 && cfw_battery_test_due(box);
         }
     }
     cfw_unlock();
+
+    if (testPlay)
+    {
+        cfw_battery_test_play(settings);
+    }
 
     if (frameLength > 0)
     {

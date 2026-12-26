@@ -18,6 +18,10 @@
 #define LOG_FILE_MAX (8 * 1024 * 1024)
 /* the idle box is told to play again after this many seconds: a play takes a CC3200 some of them */
 #define TEST_PLAY_AGAIN 30
+/* and only after this many seconds without playing: a player such as Music Assistant leaves gaps between its
+   tracks and while it changes its source, and tries again when the box is busy. The noise must not take the
+   box, or the stream tonie the box is about to ask for, away from it */
+#define TEST_IDLE 20
 
 static char *model_path(const char *boxId, const char *suffix)
 {
@@ -320,7 +324,13 @@ static void test_report(cfw_box_t *box, const cfw_battery_report_t *r, bool lear
 bool cfw_battery_test_due(cfw_box_t *box)
 {
     time_t now = time(NULL);
-    if (box->test != CFW_TEST_RUNNING || !box->statusValid || box->status[0] >= 2 || now - box->testPlayed < TEST_PLAY_AGAIN)
+    if (box->test != CFW_TEST_RUNNING || !box->statusValid || box->status[0] >= 2 || now - box->testPlayed < TEST_PLAY_AGAIN ||
+        now - box->playSent < TEST_IDLE)
+    {
+        return false;
+    }
+    /* the first play of a test follows at once */
+    if (box->testPlayed != 0 && now - box->idleSince < TEST_IDLE)
     {
         return false;
     }

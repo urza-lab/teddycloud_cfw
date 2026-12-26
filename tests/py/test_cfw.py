@@ -1336,14 +1336,14 @@ def test_battery_test_plays_until_the_box_is_empty(box, box_id, start):
         wait_until(lambda: state()["station"])
         assert post("start")[1]["state"] == "waiting"
         box.rtnl(idle_status())
-        # the idle box is told to play the server's quiet noise
+        # the idle box is told to play the server's quiet noise, 20 s after a play command of an earlier test
         lifted = start.next()
         lifted["uptime"] = uptime + 4 * 60000
         sock = box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(4281), **lifted), keep_open=True)
         try:
             frames = []
             reader = cfw.FrameReader(sock)
-            wait_until(lambda: frames.extend(reader.frames(0.5)) or any((1, 71) in f for f in frames), timeout=10)
+            wait_until(lambda: frames.extend(reader.frames(0.5)) or any((1, 71) in f for f in frames), timeout=30)
             ruid = next(v for f in frames if (1, 71) in f for field, v in f if field == 3).hex()
             assert api_json("GET", f"/content/json/get/{ruid}?overlay={box_id}")[1]["source"] == "quiet://noise"
             assert state()["state"] == "running" and state()["full"]
@@ -1364,6 +1364,48 @@ def test_battery_test_plays_until_the_box_is_empty(box, box_id, start):
         entry = next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)["battery"]
         assert entry["test"] == "done" and entry["capacityMin"] == 582 and entry["learned"] is True
         assert post("newBattery")[1]["runs"] == [] and state()["state"] == "none"
+    finally:
+        post("cancel")
+
+
+def test_battery_test_leaves_the_gaps_of_a_player_alone(box, box_id, start):
+    """a player such as Music Assistant stops the box between two sources: the noise of the test does not take the
+    box, and with it the stream tonie of the player, away at once; it goes on when the box stays idle"""
+    set_setting("cfw.remote_control", True, box_id)
+    path = f"/api/cfw/battery/test?overlay={box_id}"
+
+    def status(state):
+        return cfw.record(cfw.FUNC_STATUS, struct.pack("<9I", state, 0, 0, 0, 0, 0, 6 | (15 << 8), 0, 0), **start.next())
+
+    def post(action):
+        return api("POST", path, {"action": action})[0]
+
+    try:
+        send_hello(box, start)
+        assert post("newBattery") == 200
+        box.rtnl(status(0))
+        box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(4700, station=True), **start.next()))
+        wait_until(lambda: api_json("GET", path)[1]["station"])
+        assert post("start") == 200
+        sock = box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(4281), **start.next()), keep_open=True)
+        try:
+            reader = cfw.FrameReader(sock)
+
+            def plays(seconds):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    if any((1, 71) in f for f in reader.frames(0.5)):
+                        return True
+                return False
+
+            assert plays(30)  # the first one follows at once, or 20 s after a play command of an earlier test
+            sock.sendall(status(2))
+            assert not plays(31)  # longer than the pause between two plays of the test
+            sock.sendall(status(0))
+            assert not plays(15)
+            assert plays(12)
+        finally:
+            sock.close()
     finally:
         post("cancel")
 
