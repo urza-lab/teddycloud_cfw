@@ -2148,6 +2148,10 @@
                 "label": "Globalne wznawianie dla wszystkich tonie",
                 "description": "Każdy tonie gra dalej na każdym boxie od miejsca, w którym zatrzymał się na innym, tak jakby globalne wznawianie było włączone dla każdego; tonie zachowuje wartość ustawioną w jego własnych ustawieniach. Treści na żywo i streamy są pominięte"
             },
+            "cfw_fast_tls": {
+                "label": "Szybsze połączenie boxa",
+                "description": "Boxy z CC3200, także z oryginalnym firmware, łączą się z wymianą kluczy RSA, która mniej obciąża ich procesor sieciowy niż ta na krzywych eliptycznych. Połączenie nie ma wtedy utajnienia przekazywania: kto je nagra i później zdobędzie klucz serwera, może je odczytać. Inni klienci zachowują swoje szyfrowanie"
+            },
             "cfw_event_image": {
                 "label": "Obraz tagów zdarzeń",
                 "description": "Obraz wyświetlany dla Toniego będącego tagiem zdarzenia zamiast obrazu jego zawartości"

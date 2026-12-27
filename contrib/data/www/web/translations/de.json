@@ -2148,6 +2148,10 @@
                 "label": "Globales Fortsetzen für alle Tonies",
                 "description": "Jeder Tonie spielt auf jeder Box dort weiter, wo er auf einer anderen gestoppt wurde, als wäre „Globales Fortsetzen“ bei jedem eingeschaltet; ein Tonie behält den Wert, der in seinen eigenen Einstellungen gesetzt ist. Live-Inhalte und Streams sind ausgenommen"
             },
+            "cfw_fast_tls": {
+                "label": "Schnellere Verbindung der Box",
+                "description": "CC3200-Boxen, auch mit Original-Firmware, verbinden sich mit RSA-Schlüsseltausch, der ihren Netzwerkchip weniger kostet als der mit elliptischen Kurven. Die Verbindung hat dann keine Forward Secrecy: Wer sie aufzeichnet und später an den Schlüssel des Servers kommt, kann sie lesen. Andere Clients behalten ihre Verschlüsselung"
+            },
             "cfw_event_image": {
                 "label": "Bild für Event-Tags",
                 "description": "Bild, das bei einem Tonie, der ein Event-Tag ist, statt des Bilds seines Inhalts erscheint"

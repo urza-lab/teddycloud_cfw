@@ -2148,6 +2148,10 @@
                 "label": "Reanudación global para todos los tonies",
                 "description": "Cada tonie continúa en cualquier caja donde se detuvo en otra, como si la reanudación global estuviera activada en cada uno; un tonie conserva el valor fijado en sus propios ajustes. Se excluyen el contenido en directo y los streams"
             },
+            "cfw_fast_tls": {
+                "label": "Conexión más rápida de la caja",
+                "description": "Las cajas con CC3200, también con el firmware original, se conectan con el intercambio de claves RSA, que exige menos a su procesador de red que el de curva elíptica. La conexión no tiene entonces secreto perfecto hacia adelante: quien la grabe y consiga después la clave del servidor puede leerla. Los demás clientes conservan su cifrado"
+            },
             "cfw_event_image": {
                 "label": "Imagen de las etiquetas de evento",
                 "description": "Imagen que se muestra para un Tonie que es una etiqueta de evento, en lugar de la imagen de su contenido"

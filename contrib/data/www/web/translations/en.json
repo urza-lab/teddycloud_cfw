@@ -2148,6 +2148,10 @@
                 "label": "Global resume for all tonies",
                 "description": "Every tonie continues on any box where it stopped on another one, as if global resume were switched on for each; a tonie keeps the value set in its own settings. Live content and streams are left out"
             },
+            "cfw_fast_tls": {
+                "label": "Faster connection of the box",
+                "description": "Boxes with the CC3200, also those with the original firmware, connect with the RSA key exchange, which costs their network processor less than the elliptic curve one. The connection then has no forward secrecy: who records it and later gets the key of the server can read it. Other clients keep their encryption"
+            },
             "cfw_event_image": {
                 "label": "Event tag picture",
                 "description": "Picture shown for a tonie that is an event tag, instead of the picture of its content"

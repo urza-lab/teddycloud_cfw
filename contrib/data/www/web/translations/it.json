@@ -2148,6 +2148,10 @@
                 "label": "Ripresa globale per tutti i tonie",
                 "description": "Ogni tonie riprende su qualsiasi box dal punto in cui si è fermato su un altro, come se la ripresa globale fosse attiva per ciascuno; un tonie mantiene il valore impostato nelle sue impostazioni. Contenuti live e stream sono esclusi"
             },
+            "cfw_fast_tls": {
+                "label": "Connessione più veloce del box",
+                "description": "I box con CC3200, anche con il firmware originale, si connettono con lo scambio di chiavi RSA, che impegna il loro processore di rete meno di quello a curva ellittica. La connessione non ha quindi forward secrecy: chi la registra e ottiene poi la chiave del server può leggerla. Gli altri client mantengono la loro cifratura"
+            },
             "cfw_event_image": {
                 "label": "Immagine dei tag evento",
                 "description": "Immagine mostrata per un Tonie che è un tag evento, al posto dell'immagine del suo contenuto"
