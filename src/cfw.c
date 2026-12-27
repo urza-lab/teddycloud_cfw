@@ -1674,10 +1674,16 @@ static void card_report(cfw_box_t *box, const uint8_t *payload)
         osMemset(box->cardCounted, 0, sizeof(box->cardCounted));
         box->cardErrorTime = 0;
         box->cardSince = now;
+        box->cardFree = CFW_CARD_FREE_UNKNOWN;
     }
     box->cardValid = true;
     box->cardTotal = total;
-    box->cardFree = cfw_le32(&payload[4]);
+    /* after a start the box does not know it until it has counted: the last one known stays */
+    uint32_t cardFree = cfw_le32(&payload[4]);
+    if (cardFree != CFW_CARD_FREE_UNKNOWN)
+    {
+        box->cardFree = cardFree;
+    }
     box->cardTime = now;
     for (size_t i = 0; i < 2; i++)
     {

@@ -1326,10 +1326,14 @@ def test_card_report_adds_up_errors_over_starts(box, box_id, start):
     report({"uptime": 10, "sequence": 1}, total=7600, free=2800, reads=1)
     wait_until(lambda: card()["freeMb"] == 2800)
     assert (card()["readErrors"], card()["writeErrors"]) == (3, 1)
+    # after another one it has not counted the free space yet: the last one stays
+    report({"uptime": 5, "sequence": 1}, total=7600, reads=2)
+    wait_until(lambda: card()["readErrors"] == 5)
+    assert card()["freeMb"] == 2800
     sandbox = os.environ.get("TC_SANDBOX")
     if sandbox:
         state = json.load(open(os.path.join(sandbox, "config", "cfw", "boxes", f"{box_id}.json")))
-        assert state["card"]["free"] == 2800 and state["card"]["readErrors"] == 3
+        assert state["card"]["free"] == 2800 and state["card"]["readErrors"] == 5
     # another card
     report({"uptime": 20, "sequence": 2}, total=30000, free=29000, reads=1)
     wait_until(lambda: card()["totalMb"] == 30000)
