@@ -425,11 +425,12 @@ size_t cfw_store_list_tags(uint64_t **ruids)
 }
 
 /* "global resume for all tonies" acts as if it were set on every tonie without a value of its own. Its files
-   carry the time stamp of the last switch, kept in cfw/global_resume, so that boxes get a switch once; 0: never on */
+   carry the time stamp of the last switch, kept in cfw/global_resume, so that boxes get a switch once; 0: never on.
+   On is kept as 2: up to 1, live content got no value of its own, so its files go out again */
 static uint32_t global_resume_stamp(void)
 {
     static uint8_t last[5] = {0, 0, 0, 0, 0xFF}; /* time stamp of the switch and the state; 0xFF: not read yet */
-    uint8_t on = get_settings()->cfw.global_resume;
+    uint8_t on = get_settings()->cfw.global_resume ? 2 : 0;
     if (last[4] != on)
     {
         char *dir = cfw_dir(get_settings()->internal.configdirfull, "");
@@ -1129,6 +1130,14 @@ static size_t global_body(settings_t *settings, uint8_t *body)
         body[n++] = minutes[i] & 0xFF;
         body[n++] = (minutes[i] >> 8) & 0xFF;
     }
+    /* global resume for all tonies: also for a tonie whose own file the box does not have yet, so for a new one
+       from the first time it is placed */
+    if (get_settings()->cfw.global_resume)
+    {
+        body[n++] = 0x0D;
+        body[n++] = 1;
+        body[n++] = 1;
+    }
     return n;
 }
 
@@ -1165,7 +1174,7 @@ static bool tonie_is_live(settings_t *settings, uint64_t ruid)
 }
 
 /* the stored file of a tag; a profile, also a missing one, gets global resume for all tonies where it has no
-   value of its own, and the time stamp of the last switch when that is newer */
+   value of its own (off for live content, against the value in the box-wide file), and the time stamp of the last switch when that is newer */
 static bool tag_file(cfw_box_t *box, settings_t *settings, uint64_t ruid, uint8_t *file, size_t *length)
 {
     bool stored = cfw_store_read_tag(ruid, file, length);
@@ -1193,11 +1202,11 @@ static bool tag_file(cfw_box_t *box, settings_t *settings, uint64_t ruid, uint8_
     uint8_t body[CFW_TBS_MAX];
     size_t bodyLength = stored ? *length - CFW_TBS_MIN : 0;
     osMemcpy(body, &file[12], bodyLength);
-    if (get_settings()->cfw.global_resume && !own && CFW_TBS_MIN + bodyLength + 3 <= CFW_TBS_MAX && !tonie_is_live(settings, ruid))
+    if (get_settings()->cfw.global_resume && !own && CFW_TBS_MIN + bodyLength + 3 <= CFW_TBS_MAX)
     {
         body[bodyLength++] = 0x0D;
         body[bodyLength++] = 1;
-        body[bodyLength++] = 1;
+        body[bodyLength++] = !tonie_is_live(settings, ruid);
     }
     *length = cfw_tbs_build(CFW_TBS_KIND_PROFILE, stored ? file[5] : CFW_TBS_ORIGIN_SERVER, stamp, body, bodyLength, file);
     return *length > 0;

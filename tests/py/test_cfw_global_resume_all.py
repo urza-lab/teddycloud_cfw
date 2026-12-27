@@ -1,6 +1,7 @@
 """
 Global resume for all tonies (cfw.global_resume): the server delivers every tonie as if global resume were set on
-it, unless the tonie has a value of its own; live content is left out, and switching off takes it back.
+it, unless the tonie has a value of its own, and in the box-wide file for tonies the box has no file of yet; live
+content is left out, and switching off takes it back.
 
     make test_py TESTS=cfw_global_resume_all
 """
@@ -33,6 +34,8 @@ PLAIN_RUID = "11D0C0DE500304E0"
 OWN_RUID = "22D0C0DE500304E0"
 LIVE_RUID = "33D0C0DE500304E0"
 GLOBAL_RESUME = bytes([0x0D, 1, 1])
+NO_GLOBAL_RESUME = bytes([0x0D, 1, 0])
+BOX_WIDE = "0" * 16
 SHUFFLE = bytes([0x02, 1, 1])
 
 
@@ -87,14 +90,18 @@ def box():
 
 
 def test_off_sends_nothing(box):
-    assert PLAIN_RUID not in files(box)
+    delivered = files(box)
+    assert PLAIN_RUID not in delivered
+    assert GLOBAL_RESUME not in delivered[BOX_WIDE]
 
 
 def test_on_gives_every_tonie_global_resume_but_live_ones(box):
     set_setting("cfw.global_resume", True)
     delivered = files(box)
     assert delivered.get(PLAIN_RUID) == GLOBAL_RESUME
-    assert delivered.get(LIVE_RUID, b"") == b""
+    # the box-wide value reaches a new tonie before its own file does, so live content needs one against it
+    assert delivered[BOX_WIDE].endswith(GLOBAL_RESUME)
+    assert delivered.get(LIVE_RUID) == NO_GLOBAL_RESUME
     assert files(box) == {}  # each file once
     tag = json.loads(api("GET", f"/api/cfw/tag?ruid={PLAIN_RUID}")[1])
     assert tag["kind"] == "profile" and tag["profile"]["globalResume"] is None
@@ -112,6 +119,8 @@ def test_off_takes_it_back(box):
     files(box)
     set_setting("cfw.global_resume", False)
     delivered = files(box)
+    assert GLOBAL_RESUME not in delivered[BOX_WIDE]
     assert delivered.get(PLAIN_RUID) == b""
+    assert delivered.get(LIVE_RUID) == b""
     assert delivered.get(OWN_RUID) == SHUFFLE
     assert json.loads(api("GET", f"/api/cfw/tag?ruid={PLAIN_RUID}")[1])["kind"] == "none"
