@@ -350,6 +350,9 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
             box.batteryModel = NULL; /* only the result is read here */
         }
         bool online = found != NULL && cfw_box_online(found);
+        uint8_t chargePercent = 0;
+        uint32_t chargeLeft = 0;
+        cfw_charging_t charging = found != NULL ? cfw_battery_charging(found, &chargePercent, &chargeLeft) : CFW_CHARGING_UNKNOWN;
         cfw_unlock();
         if (found == NULL)
         {
@@ -390,6 +393,15 @@ error_t handleApiCfwBoxes(HttpConnection *connection, const char_t *uri, const c
             cJSON_AddNumberToObject(battery, "reason", box.battery[2]);
             cJSON_AddNumberToObject(battery, "time", (double)box.batteryTime);
             cJSON_AddStringToObject(battery, "test", battery_test_names[box.test]);
+            if (charging != CFW_CHARGING_UNKNOWN)
+            {
+                cJSON_AddStringToObject(battery, "charging", charging == CFW_CHARGING_FULL ? "full" : "active");
+                if (chargeLeft)
+                {
+                    cJSON_AddNumberToObject(battery, "chargePercent", chargePercent);
+                    cJSON_AddNumberToObject(battery, "chargeLeftMin", (chargeLeft + 59) / 60);
+                }
+            }
             if (box.batteryResultValid)
             {
                 if (box.batteryResult.percent >= 0)
@@ -514,6 +526,16 @@ static error_t send_battery_test(HttpConnection *connection, const cfw_box_t *bo
     cJSON_AddNumberToObject(json, "health", box->batteryResult.health);
     cJSON_AddNumberToObject(json, "early", model->early);
     cJSON_AddNumberToObject(json, "since", (double)model->since);
+    /* the charges a measuring socket saw: the time and energy (at the socket) of one from empty */
+    cJSON *charges = cJSON_AddArrayToObject(json, "charges");
+    for (uint8_t i = 0; i < model->charges; i++)
+    {
+        cJSON *charge = cJSON_CreateObject();
+        cJSON_AddNumberToObject(charge, "sec", model->chargeSecs[i]);
+        cJSON_AddNumberToObject(charge, "mWh", model->chargeMwh[i]);
+        cJSON_AddNumberToObject(charge, "time", (double)model->chargeTime[i]);
+        cJSON_AddItemToArray(charges, charge);
+    }
     cJSON *runs = cJSON_AddArrayToObject(json, "runs");
     for (uint8_t i = 0; i < model->runs; i++)
     {

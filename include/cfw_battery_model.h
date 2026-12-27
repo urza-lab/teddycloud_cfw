@@ -17,7 +17,9 @@
  * percent, much near full and empty and after a long time off, in which the
  * cell also loses charge of its own (counted too). On the charger the box measures the charging voltage, so the
  * charge grows with the time there; the first start after it limits what a
- * short stay has brought.
+ * short stay has brought. A socket that measures the power of the station (cfw_charger.h) tells
+ * the charging time and when the battery is full; from that the model learns how long this box
+ * charges, which then also counts without the socket.
  *
  * Per box the model learns, starting from defaults, the capacity (running time from full to
  * empty) and the curve, from every discharge that began near full: best from one that ended at
@@ -74,6 +76,13 @@ typedef struct
     uint32_t runSec[CFW_BAT_RUNS];
     uint64_t runTime[CFW_BAT_RUNS]; /* when each ended */
     uint8_t early;                  /* percent the last discharge was shorter than counted, 0: about as counted */
+    /* the charges from nearly empty to full that a measuring socket saw, the oldest first */
+    uint8_t charges;
+    uint32_t chargeSecs[CFW_BAT_RUNS]; /* as from empty */
+    uint32_t chargeMwh[CFW_BAT_RUNS];  /* at the socket */
+    uint64_t chargeTime[CFW_BAT_RUNS];
+    uint32_t chargeSec;                /* charging time from empty to full, 0 until learned */
+    bool full;                         /* the socket saw the charger let go, and the box has not left it since */
     uint64_t since;                 /* the battery was replaced then: older reports are not its own; 0: never */
 
     /* the last report */
@@ -91,6 +100,8 @@ typedef struct
     bool low;
     bool critical;
     bool implausible;
+    bool metered;        /* a socket measured the charging time since the last report: */
+    uint32_t chargedSec; /* that */
     uint32_t uptimeMs;
     uint64_t time; /* of the report, seconds */
 } cfw_battery_report_t;
@@ -113,6 +124,9 @@ bool cfw_battery_model_full(const cfw_battery_model_t *model);
 /* feeds one report; result may be NULL. Returns true when a discharge was
  * learned from. */
 bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_report_t *report, cfw_battery_result_t *result);
+/* the charger has let go: the battery is full. seconds and mWh: of a charge from empty, 0 when this one does
+ * not tell */
+void cfw_battery_model_charged(cfw_battery_model_t *model, uint32_t seconds, uint32_t mWh, uint64_t time);
 /* the charge for a voltage at a start after a pause on the model's curve, 0 to
  * 100 */
 uint8_t cfw_battery_model_percent(const cfw_battery_model_t *model, uint16_t mv);

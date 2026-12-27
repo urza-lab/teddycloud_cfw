@@ -90,6 +90,8 @@ typedef struct
 
 #define MQTT_CLIENT_SUPPORT ENABLED
 #define MQTT_CLIENT_TLS_SUPPORT ENABLED
+/* a message larger than this ends the connection: the state of a Zigbee device comes in one */
+#define MQTT_CLIENT_BUFFER_SIZE 4096
 #define MQTT_CLIENT_MAX_PASSWORD_LEN 64
 #define MQTT_CLIENT_MAX_USERNAME_LEN 64
 #define MQTT_CLIENT_MAX_WILL_TOPIC_LEN 64

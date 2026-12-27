@@ -1,6 +1,7 @@
 /* The charge of a box: the learning model of cfw_battery_model.c for each box, kept in
    <configdir>/cfw/battery/<box>.model.json and fed with every battery report. A box without a model
    file of this version learns from its battery log (<box>.csv) first, so the reports logged so far count. */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -118,6 +119,25 @@ static double get_number(cJSON *json, const char *name)
     return cJSON_IsNumber(item) ? item->valuedouble : 0;
 }
 
+/* under the lock: the socket of the charging station */
+static cfw_charger_t charger;
+
+/* these come from the socket, not from the battery log */
+static void get_charges(cfw_battery_model_t *model, cJSON *json)
+{
+    cJSON *charge;
+    cJSON_ArrayForEach(charge, cJSON_GetObjectItemCaseSensitive(json, "charges"))
+    {
+        if (model->charges < CFW_BAT_RUNS)
+        {
+            model->chargeSecs[model->charges] = (uint32_t)get_number(charge, "sec");
+            model->chargeMwh[model->charges] = (uint32_t)get_number(charge, "mWh");
+            model->chargeTime[model->charges++] = (uint64_t)get_number(charge, "time");
+        }
+    }
+    model->chargeSec = (uint32_t)get_number(json, "chargeSec");
+}
+
 static bool load_model(cfw_battery_model_t *model, const char *boxId)
 {
     char *path = model_path(boxId, ".model.json");
@@ -132,6 +152,7 @@ static bool load_model(cfw_battery_model_t *model, const char *boxId)
     osFreeMem(data);
     /* also of an older version: the battery log holds the reports of the battery before as well */
     model->since = json ? (uint64_t)get_number(json, "since") : 0;
+    get_charges(model, json);
     if (json == NULL || get_number(json, "version") != MODEL_VERSION)
     {
         cJSON_Delete(json);
@@ -145,6 +166,7 @@ static bool load_model(cfw_battery_model_t *model, const char *boxId)
     model->chargeValid = cJSON_IsNumber(charge);
     model->charge = model->chargeValid && charge->valuedouble <= CFW_BAT_FULL ? (uint32_t)charge->valuedouble : 0;
     model->spread = (uint32_t)get_number(json, "spread");
+    model->full = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "full"));
     cJSON *rest = cJSON_GetObjectItemCaseSensitive(json, "restCharge");
     model->restValid = cJSON_IsNumber(rest) && rest->valuedouble <= CFW_BAT_FULL;
     model->restCharge = model->restValid ? (uint32_t)rest->valuedouble : 0;
@@ -220,6 +242,18 @@ void cfw_battery_save(const char *boxId, cfw_battery_model_t *model)
         cJSON_AddNumberToObject(json, "restCharge", model->restCharge);
     }
 
+    cJSON_AddBoolToObject(json, "full", model->full);
+    cJSON_AddNumberToObject(json, "chargeSec", model->chargeSec);
+    cJSON *charges = cJSON_AddArrayToObject(json, "charges");
+    for (uint8_t i = 0; i < model->charges; i++)
+    {
+        cJSON *charge = cJSON_CreateObject();
+        cJSON_AddNumberToObject(charge, "sec", model->chargeSecs[i]);
+        cJSON_AddNumberToObject(charge, "mWh", model->chargeMwh[i]);
+        cJSON_AddNumberToObject(charge, "time", (double)model->chargeTime[i]);
+        cJSON_AddItemToArray(charges, charge);
+    }
+
     cJSON *runs = cJSON_AddArrayToObject(json, "runs");
     for (uint8_t i = 0; i < model->runs; i++)
     {
@@ -285,9 +319,7 @@ cfw_battery_model_t *cfw_battery_load(const char *boxId)
     cfw_battery_model_init(model);
     if (!load_model(model, boxId))
     {
-        uint64_t since = model->since;
-        cfw_battery_model_init(model);
-        model->since = since;
+        /* nothing else was read then: since, and the charges */
         learn_from_log(model, boxId);
     }
     return model;
@@ -338,6 +370,17 @@ bool cfw_battery_test_due(cfw_box_t *box)
     return true;
 }
 
+/* a copy to write outside the lock */
+static cfw_battery_model_t *model_copy(const cfw_battery_model_t *model)
+{
+    cfw_battery_model_t *copy = osAllocMem(sizeof(cfw_battery_model_t));
+    if (copy != NULL)
+    {
+        osMemcpy(copy, model, sizeof(*copy));
+    }
+    return copy;
+}
+
 cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_battery_model_t **loaded)
 {
     if (box->batteryModel == NULL)
@@ -351,6 +394,11 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
     }
     cfw_battery_report_t r;
     report_from_values(&r, box->battery[0], box->battery[1], uptimeMs, (uint64_t)time(NULL));
+    if (!r.implausible)
+    {
+        cfw_charger_report(&charger, &box->charge, r.station, box->batteryModel->chargeValid ? box->batteryModel->charge : CFW_BAT_FULL, r.time);
+        r.metered = cfw_charger_take(&charger, &box->charge, &r.chargedSec);
+    }
     bool learned = cfw_battery_model_report(box->batteryModel, &r, &box->batteryResult);
     if (learned)
     {
@@ -359,13 +407,66 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
     box->batteryResultValid = true;
     test_report(box, &r, learned);
 
-    /* a copy to write outside the lock */
-    cfw_battery_model_t *copy = osAllocMem(sizeof(cfw_battery_model_t));
-    if (copy != NULL)
+    return model_copy(box->batteryModel);
+}
+
+void cfw_charger_message(const char *payload)
+{
+    uint32_t power;
+    if (!cfw_charger_parse(payload, &power))
     {
-        osMemcpy(copy, box->batteryModel, sizeof(*copy));
+        return; /* a Zigbee socket also reports without its power, such as when it is switched */
     }
-    return copy;
+    cfw_charge_full_t full;
+    cfw_battery_model_t *save = NULL;
+    char boxId[sizeof(((cfw_box_t *)0)->id)];
+    uint64_t now = (uint64_t)time(NULL);
+    cfw_lock();
+    if (cfw_charger_power(&charger, power, now, &full))
+    {
+        cfw_box_t *box = (cfw_box_t *)((char *)charger.box - offsetof(cfw_box_t, charge));
+        if (box->batteryModel != NULL)
+        {
+            cfw_battery_model_charged(box->batteryModel, full.sec, full.mWh, now);
+            save = model_copy(box->batteryModel);
+            osStrcpy(boxId, box->id);
+        }
+    }
+    cfw_unlock();
+    if (save != NULL)
+    {
+        TRACE_INFO("CFW: box %s: battery full, by the socket of the charging station; from empty in %" PRIu32 " s (0: not told)\r\n", boxId, full.sec);
+        cfw_battery_save(boxId, save);
+    }
+}
+
+cfw_charging_t cfw_battery_charging(const cfw_box_t *box, uint8_t *percent, uint32_t *leftSec)
+{
+    const cfw_battery_model_t *model = box->batteryModel;
+    uint32_t seconds;
+    *percent = 0;
+    *leftSec = 0;
+    if (model == NULL || !box->batteryValid || !(box->battery[1] & 1))
+    {
+        return CFW_CHARGING_UNKNOWN;
+    }
+    if (model->full)
+    {
+        return CFW_CHARGING_FULL;
+    }
+    if (!cfw_charger_charging(&charger, &box->charge, (uint64_t)time(NULL), &seconds))
+    {
+        return CFW_CHARGING_UNKNOWN;
+    }
+    if (model->chargeSec && model->chargeValid)
+    {
+        /* full only when the socket says so */
+        uint64_t charge = model->charge + (uint64_t)seconds * CFW_BAT_FULL / model->chargeSec;
+        charge = charge < CFW_BAT_FULL / 100 * 99 ? charge : CFW_BAT_FULL / 100 * 99;
+        *percent = (uint8_t)(charge / (CFW_BAT_FULL / 100));
+        *leftSec = (uint32_t)((CFW_BAT_FULL - charge) * model->chargeSec / CFW_BAT_FULL);
+    }
+    return CFW_CHARGING_ACTIVE;
 }
 
 void cfw_battery_free(cfw_box_t *box)

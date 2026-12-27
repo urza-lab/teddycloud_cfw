@@ -465,6 +465,7 @@ typedef struct
     bool show_box_settings;
     bool show_battery;
     bool battery_log;
+    char *charger_topic;
     bool force_box_settings;
     bool setup_page_update;
     bool global_resume;

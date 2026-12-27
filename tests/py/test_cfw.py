@@ -1255,6 +1255,51 @@ def test_battery_report_shown_and_logged(box, box_id, start):
         assert state["battery"][0] == 3720 and state["batteryResult"]["percent"] == 12
 
 
+def test_socket_of_the_charging_station(box, box_id, start):
+    """cfw.charger_topic: a socket that measures the power of the station tells that the box charges. When it is
+    full and how long that took is tested in tests/c/test_cfw_charger.c: it takes minutes"""
+    def battery():
+        return next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id)["battery"]
+
+    def report(station):
+        frame = start.next()
+        box.rtnl(cfw.record(cfw.FUNC_BATTERY, cfw.battery(4700 if station else 3900, station=station, reason=0), **frame))
+        wait_until(lambda: battery()["station"] is station)
+
+    broker = MqttBroker()
+    topic = "zigbee2mqtt/Charging station"
+    try:
+        report(False)
+        set_setting("mqtt.hostname", "127.0.0.1")
+        set_setting("mqtt.port", broker.port)
+        set_setting("mqtt.enabled", True)
+        wait_until(lambda: broker.client is not None, timeout=30)
+        # set while connected: subscribed without a new connection
+        set_setting("cfw.charger_topic", topic)
+        assert broker.wait_subscribed(topic, timeout=30)
+        # as large as the state of a Zigbee device gets
+        state = {"state": "ON", "energy": 1.2, "update": {"notes": "x" * 2000}}
+        broker.publish(topic, json.dumps({**state, "power": 0.1}))
+        broker.publish(topic, json.dumps({**state, "power": 6.2}))
+        time.sleep(1)
+        report(True)
+        assert battery()["charging"] == "active" and "chargeLeftMin" not in battery()
+        # a message without the power changes nothing
+        broker.publish(topic, json.dumps({"state": "ON"}))
+        time.sleep(1)
+        assert battery()["charging"] == "active"
+        broker.publish(topic, json.dumps({**state, "power": 0.1}))
+        wait_until(lambda: "charging" not in battery())
+        report(False)
+        assert api_json("GET", f"/api/cfw/battery/test?overlay={box_id}")[1]["charges"] == []
+    finally:
+        set_setting("mqtt.enabled", False)
+        reset_setting("cfw.charger_topic")
+        reset_setting("mqtt.hostname")
+        reset_setting("mqtt.port")
+        broker.close()
+
+
 def test_card_report_adds_up_errors_over_starts(box, box_id, start):
     def card():
         return next(b for b in api_json("GET", "/api/cfw/boxes")[1]["boxes"] if b["id"] == box_id).get("card")

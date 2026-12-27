@@ -209,10 +209,48 @@ error_t mqtt_sendBoxEvent(const char *eventname, const char *content, client_ctx
     return NO_ERROR;
 }
 
+/* the topic of the socket of the charging station the client is subscribed to */
+static char chargerTopic[MQTT_TOPIC_STRING_LENGTH];
+
+/* after a connect, and when the setting was changed; only this thread uses chargerTopic */
+static void subscribe_charger(bool connected)
+{
+    const char *topic = settings_get_string("cfw.charger_topic");
+    topic = topic && osStrlen(topic) < sizeof(chargerTopic) && !strpbrk(topic, "#+") ? topic : "";
+    if (!connected && !osStrcmp(topic, chargerTopic))
+    {
+        return;
+    }
+    if (!connected && chargerTopic[0])
+    {
+        mqttClientUnsubscribe(&mqtt_context, chargerTopic, NULL);
+    }
+    osStrcpy(chargerTopic, topic);
+    if (chargerTopic[0])
+    {
+        TRACE_INFO("Socket of the charging station: '%s'\r\n", chargerTopic);
+        mqttClientSubscribe(&mqtt_context, chargerTopic, MQTT_QOS_LEVEL_0, NULL);
+    }
+}
+
 void mqttTestPublishCallback(MqttClientContext *context,
                              const char_t *topic, const uint8_t *message, size_t length,
                              bool_t dup, MqttQosLevel qos, bool_t retain, uint16_t packetId)
 {
+    if (chargerTopic[0] && !osStrcmp(topic, chargerTopic))
+    {
+        /* every few seconds while a box charges: not logged */
+        char *power = osAllocMem(length + 1);
+        if (power != NULL)
+        {
+            osMemcpy(power, message, length);
+            power[length] = 0;
+            cfw_charger_message(power);
+            osFreeMem(power);
+        }
+        return;
+    }
+
     // Debug message
     TRACE_INFO("packet received...\r\n");
     TRACE_INFO("  Dup: %d\r\n", dup ? 1 : 0);
@@ -620,7 +658,9 @@ void mqtt_thread(void *arg)
             }
             mutex_unlock(MUTEX_MQTT_BOX);
             ha_connected(&ha_server_instance);
+            subscribe_charger(true);
         }
+        subscribe_charger(false);
         error = NO_ERROR;
         error = mqttClientTask(&mqtt_context, 500);
 

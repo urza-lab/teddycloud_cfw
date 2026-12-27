@@ -9,8 +9,13 @@ static const uint16_t default_curve[CFW_BAT_LEVELS] = {4170, 4050, 3990, 3945, 3
 /* a shorter one is only believed from a full run in one go */
 #define CAPACITY_MIN_PARTIAL (2u * 3600u)
 #define CAPACITY_MAX (30u * 3600u)
-/* an empty cell is full after this long on the charger */
+/* an empty cell is full after this long on the charger, until a measuring socket has told for this box */
 #define CHARGE_SEC (3u * 3600u)
+#define CHARGE_SEC_MIN (15u * 60u)
+#define CHARGE_SEC_MAX (12u * 3600u)
+/* counted full on the charger and at least this by the voltage of the start: full. The curve of a box not
+ * learned yet says less */
+#define ALMOST_FULL (CFW_BAT_FULL / 100 * 85)
 
 /* reports further apart than this within one start do not count as running time
  */
@@ -253,12 +258,35 @@ static void charge_for(cfw_battery_model_t *model, uint64_t seconds)
 {
     /* a charge not known yet stays so: the first start off the charger tells it
      */
-    uint64_t charge = model->charge + seconds * CFW_BAT_FULL / CHARGE_SEC;
+    uint64_t charge = model->charge + seconds * CFW_BAT_FULL / (model->chargeSec ? model->chargeSec : CHARGE_SEC);
     model->charge = charge > CFW_BAT_FULL ? CFW_BAT_FULL : (uint32_t)charge;
     if (charge >= CFW_BAT_FULL)
     {
         model->spread = FULL_ERROR;
     }
+}
+
+void cfw_battery_model_charged(cfw_battery_model_t *model, uint32_t seconds, uint32_t mWh, uint64_t time)
+{
+    model->charge = CFW_BAT_FULL;
+    model->chargeValid = true;
+    model->spread = FULL_ERROR;
+    model->full = true;
+    if (seconds < CHARGE_SEC_MIN || seconds > CHARGE_SEC_MAX)
+    {
+        return;
+    }
+    if (model->charges == CFW_BAT_RUNS)
+    {
+        memmove(&model->chargeSecs[0], &model->chargeSecs[1], sizeof(model->chargeSecs) - sizeof(model->chargeSecs[0]));
+        memmove(&model->chargeMwh[0], &model->chargeMwh[1], sizeof(model->chargeMwh) - sizeof(model->chargeMwh[0]));
+        memmove(&model->chargeTime[0], &model->chargeTime[1], sizeof(model->chargeTime) - sizeof(model->chargeTime[0]));
+        model->charges--;
+    }
+    model->chargeSecs[model->charges] = seconds;
+    model->chargeMwh[model->charges] = mWh;
+    model->chargeTime[model->charges++] = time;
+    model->chargeSec = model->chargeSec ? (model->chargeSec + seconds) / 2 : seconds;
 }
 
 static uint64_t square_root(uint64_t value)
@@ -315,7 +343,8 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
     {
         /* charging: the recorded discharge ends here */
         learnedNow = cycle_learn(model, false, report->time);
-        charge_for(model, model->lastValid && (model->lastStation || sameStart) ? pause : 0);
+        charge_for(model, report->metered ? report->chargedSec : model->lastValid && (model->lastStation || sameStart) ? pause
+                                                                                                                       : 0);
     }
     else
     {
@@ -326,7 +355,11 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
              * starts much higher */
             charged = true;
             learnedNow = cycle_learn(model, false, report->time);
-            charge_for(model, pause);
+            charge_for(model, report->metered ? report->chargedSec : pause);
+        }
+        else if (charged && report->metered)
+        {
+            charge_for(model, report->chargedSec);
         }
         else if (!sameStart && model->lastValid && !model->lastStation)
         {
@@ -354,14 +387,19 @@ bool cfw_battery_model_report(cfw_battery_model_t *model, const cfw_battery_repo
         }
         else if (charged)
         {
+            bool full = model->full || (model->lastStation && model->charge == CFW_BAT_FULL && byVoltage >= ALMOST_FULL);
             /* a short stay on the charger lifts the voltage more than the charge */
-            model->charge = model->charge < byVoltage ? model->charge : byVoltage;
+            if (!full && byVoltage < model->charge)
+            {
+                model->charge = byVoltage;
+            }
         }
         else if (rested)
         {
             rest_correct(model, byVoltage);
         }
 
+        model->full = false;
         if (charged || rested)
         {
             model->restCharge = model->charge;

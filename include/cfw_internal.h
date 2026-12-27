@@ -3,6 +3,7 @@
 /* shared by cfw.c (protocol), cfw_firmware.c (images, update) and cfw_api.c (web API) */
 
 #include "cfw_battery_model.h"
+#include "cfw_charger.h"
 #include <time.h>
 
 #include "cJSON.h"
@@ -163,6 +164,7 @@ typedef struct
     time_t batteryTime;
     /* the charge from the battery reports (cfw_battery.c) */
     cfw_battery_model_t *batteryModel;
+    cfw_charge_t charge; /* what a measuring socket saw of its charge */
     bool batteryResultValid;
     cfw_battery_result_t batteryResult;
     /* the battery test (cfw_battery.c): from full until the box switches itself off */
@@ -243,6 +245,15 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
 /* outside the lock: writes the copy and frees it */
 void cfw_battery_save(const char *boxId, cfw_battery_model_t *model);
 void cfw_battery_free(cfw_box_t *box);
+typedef enum
+{
+    CFW_CHARGING_UNKNOWN, /* not on the station, or no measuring socket tells */
+    CFW_CHARGING_ACTIVE,
+    CFW_CHARGING_FULL,
+} cfw_charging_t;
+/* under the lock: the box on the station, by the socket; while it charges, once the charging time of the box is
+   learned, the charge in percent and the time left, else 0 */
+cfw_charging_t cfw_battery_charging(const cfw_box_t *box, uint8_t *percent, uint32_t *leftSec);
 /* under the lock: the running test wants the idle box to play; true once, then not again for a while */
 bool cfw_battery_test_due(cfw_box_t *box);
 /* plays the test's quiet noise on the box (cfw_api.c); not under the lock */

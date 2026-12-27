@@ -74,3 +74,6 @@ error_t handleApiCfwFirmwareGithub(HttpConnection *connection, const char_t *uri
 error_t handleApiCfwPurge(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwFirmwareGithubDownload(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
 error_t handleApiCfwDeliver(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx);
+
+/* a message of the socket that measures the power of the charging station (cfw.charger_topic) */
+void cfw_charger_message(const char *payload);

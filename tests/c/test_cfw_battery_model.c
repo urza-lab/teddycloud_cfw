@@ -334,3 +334,54 @@ void test_cfw_battery_model_full_run(void)
     }
     assert(m.runs == CFW_BAT_RUNS && m.runSec[CFW_BAT_RUNS - 1] / 60 > m.runSec[0] / 60 + 100);
 }
+
+/* what a measuring socket at the charging station tells */
+void test_cfw_battery_model_charged(void)
+{
+    cfw_battery_model_t m;
+    cfw_battery_model_init(&m);
+    cfw_battery_result_t r;
+    boot = last = 1798000000;
+    start(&m, 0, 3900);
+    on_charger(&m);
+
+    /* full by the socket after 70 minutes, not three hours: 91 % by the voltage changes nothing */
+    cfw_battery_model_charged(&m, 4200, 6700, last + 4200);
+    assert(m.chargeSec == 4200 && m.charges == 1 && m.chargeMwh[0] == 6700 && m.full);
+    assert(start(&m, 8 * 3600, 4062) == 100);
+    assert(!m.full && cfw_battery_model_full(&m));
+
+    /* the learned time counts without the socket too: 35 minutes are half a charge */
+    m.charge = 0;
+    on_charger(&m);
+    start(&m, 2100, 4281);
+    assert(m.charge > 490000 && m.charge < 510000);
+
+    /* the socket saw 14 minutes, the rest of the night the box lay elsewhere */
+    m.charge = 0;
+    on_charger(&m);
+    boot = last + 8 * 3600;
+    cfw_battery_report_t p = report(4281, 10000);
+    p.metered = true;
+    p.chargedSec = 840;
+    cfw_battery_model_report(&m, &p, &r);
+    assert(r.percent == 20);
+
+    /* the mean follows a cell that ages; a charge that does not tell the time is full all the same */
+    cfw_battery_model_charged(&m, 3000, 4800, last);
+    assert(m.chargeSec == 3600 && m.charges == 2);
+    cfw_battery_model_charged(&m, 0, 0, last);
+    assert(m.chargeSec == 3600 && m.charges == 2 && m.charge == CFW_BAT_FULL);
+    for (int i = 0; i < CFW_BAT_RUNS; i++)
+    {
+        cfw_battery_model_charged(&m, 3600 + i, 4800, last + i);
+    }
+    assert(m.charges == CFW_BAT_RUNS && m.chargeSecs[CFW_BAT_RUNS - 1] == 3600 + CFW_BAT_RUNS - 1);
+
+    /* without a socket: a night on the charger is full, although the default curve says 91 % */
+    cfw_battery_model_init(&m);
+    boot = last = 1798000000;
+    start(&m, 0, 3700);
+    on_charger(&m);
+    assert(start(&m, 8 * 3600, 4062) == 100);
+}
