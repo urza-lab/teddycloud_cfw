@@ -6,7 +6,8 @@
  * The box itself says little while it charges: it measures the voltage of the charger, and it switches
  * itself off after some minutes. A socket that measures sees the rest: 5 to 7 W while the box charges, then
  * the charger lets go and the power falls to nearly nothing, with short pulses from then on that keep the
- * battery full. The pulses tell a full box from one that was taken off the station.
+ * battery full. The pulses tell a full box from one that was taken off the station. Not every box draws
+ * them: for one that does not, its next start off the station tells, by the voltage of the rested battery.
  *
  * Which box stands there is told by the boxes: each one starts when it is put on the station and reports
  * that. A charge that cannot be assigned to one box counts for none.
@@ -26,6 +27,7 @@ typedef struct
     /* the charge in progress */
     bool whole;  /* seen from its beginning */
     bool ended;  /* the charger let go: the battery is full */
+    uint64_t stopped; /* the power fell then and no pulse has told why: full or taken off; 0: not so */
     uint32_t from; /* the charge when it began */
     uint32_t sec;
     uint64_t energy; /* mW s */
@@ -62,5 +64,10 @@ void cfw_charger_report(cfw_charger_t *charger, cfw_charge_t *box, bool station,
 bool cfw_charger_take(cfw_charger_t *charger, cfw_charge_t *box, uint32_t *seconds);
 /* whether the box is being charged now, and its charging time the model has not got yet */
 bool cfw_charger_charging(const cfw_charger_t *charger, const cfw_charge_t *box, uint64_t time, uint32_t *seconds);
+/* whether the power fell some minutes ago with the box still on the station as far as known; seconds as above */
+bool cfw_charger_stopped(const cfw_charger_t *charger, const cfw_charge_t *box, uint64_t time, uint32_t *seconds);
+/* a box reported off the station: true when its charge had stopped without a pulse and the battery has rested
+   since, so that its voltage tells whether it was full; full is what the charge tells in that case. Once */
+bool cfw_charger_unsure(cfw_charge_t *box, uint64_t time, cfw_charge_full_t *full);
 /* the power in mW of a message of the socket: a number in W, or an object with "power" as Zigbee2MQTT sends it */
 bool cfw_charger_parse(const char *payload, uint32_t *power);

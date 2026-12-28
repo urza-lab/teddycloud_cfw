@@ -121,6 +121,8 @@ static double get_number(cJSON *json, const char *name)
 
 /* under the lock: the socket of the charging station */
 static cfw_charger_t charger;
+/* percent by the voltage of a start: the charge before it had ended by itself, not by taking the box off */
+#define FULL_BY_VOLTAGE 85
 
 /* these come from the socket, not from the battery log */
 static void get_charges(cfw_battery_model_t *model, cJSON *json)
@@ -398,6 +400,13 @@ cfw_battery_model_t *cfw_battery_update(cfw_box_t *box, uint64_t uptimeMs, cfw_b
     {
         cfw_charger_report(&charger, &box->charge, r.station, box->batteryModel->chargeValid ? box->batteryModel->charge : CFW_BAT_FULL, r.time);
         r.metered = cfw_charger_take(&charger, &box->charge, &r.chargedSec);
+        cfw_charge_full_t full;
+        if (!r.station && cfw_charger_unsure(&box->charge, r.time, &full) &&
+            cfw_battery_model_percent(box->batteryModel, r.mv) >= FULL_BY_VOLTAGE)
+        {
+            cfw_battery_model_charged(box->batteryModel, full.sec, full.mWh, r.time);
+            TRACE_INFO("CFW: box %s: battery was full, by its voltage after the station; from empty in %" PRIu32 " s (0: not told)\r\n", box->id, full.sec);
+        }
     }
     bool learned = cfw_battery_model_report(box->batteryModel, &r, &box->batteryResult);
     if (learned)
@@ -444,6 +453,7 @@ cfw_charging_t cfw_battery_charging(const cfw_box_t *box, uint8_t *percent, uint
 {
     const cfw_battery_model_t *model = box->batteryModel;
     uint32_t seconds;
+    uint64_t now = (uint64_t)time(NULL);
     *percent = 0;
     *leftSec = 0;
     if (model == NULL || !box->batteryValid || !(box->battery[1] & 1))
@@ -454,7 +464,13 @@ cfw_charging_t cfw_battery_charging(const cfw_box_t *box, uint8_t *percent, uint
     {
         return CFW_CHARGING_FULL;
     }
-    if (!cfw_charger_charging(&charger, &box->charge, (uint64_t)time(NULL), &seconds))
+    /* the power fell when the box had to be about full: most likely it is, its next start tells for sure */
+    if (model->chargeSec && model->chargeValid && cfw_charger_stopped(&charger, &box->charge, now, &seconds) &&
+        model->charge + (uint64_t)seconds * CFW_BAT_FULL / model->chargeSec >= CFW_BAT_FULL / 100 * 90)
+    {
+        return CFW_CHARGING_FULL;
+    }
+    if (!cfw_charger_charging(&charger, &box->charge, now, &seconds))
     {
         return CFW_CHARGING_UNKNOWN;
     }

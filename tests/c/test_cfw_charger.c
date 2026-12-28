@@ -106,6 +106,61 @@ void test_cfw_charger_not_full(void)
     assert(cfw_charger_power(&c, 200, T0 + 6810, &full) && full.sec == 0);
 }
 
+/* the charge of the green box as measured on 27.12.2026: from 28 %, the end after 93 minutes, and not one pulse
+   the whole night */
+void test_cfw_charger_no_pulses(void)
+{
+    cfw_charge_full_t told;
+    reset();
+    put(&green, T0, 280000);
+    hold(5100, T0 + 600, T0 + 2500);
+    /* a dip is no end */
+    assert(!cfw_charger_power(&c, 2900, T0 + 2520, &full));
+    assert(green.stopped != 0);
+    assert(!cfw_charger_power(&c, 5100, T0 + 2530, &full));
+    assert(green.stopped == 0);
+    hold(5200, T0 + 2700, T0 + 5570);
+    assert(!hold(200, T0 + 5580, T0 + 5800));
+    assert(!cfw_charger_stopped(&c, &green, T0 + 5800, &sec));
+    assert(!hold(300, T0 + 5880, T0 + 40000));
+    assert(cfw_charger_stopped(&c, &green, T0 + 40000, &sec) && sec == 5580 - 500 - 10);
+    assert(!cfw_charger_stopped(&c, &grey, T0 + 40000, &sec));
+    assert(!green.ended);
+    /* taken off in the morning */
+    cfw_charger_report(&c, &green, false, 0, T0 + 40100);
+    assert(cfw_charger_take(&c, &green, &sec) && sec == 5570 - 500);
+    assert(cfw_charger_unsure(&green, T0 + 40100, &told));
+    assert(told.sec == 5570 * 100 / 72 && told.mWh > 10500 && told.mWh < 11500);
+    /* once */
+    assert(!cfw_charger_unsure(&green, T0 + 40101, &told));
+
+    /* started right after it was taken off: the voltage does not tell yet */
+    cfw_charger_power(&c, 100, T0 + 49940, &full);
+    put(&green, T0 + 50000, 280000);
+    hold(5100, T0 + 50600, T0 + 52000);
+    hold(100, T0 + 52010, T0 + 52900);
+    cfw_charger_report(&c, &green, false, 0, T0 + 53000);
+    assert(!cfw_charger_unsure(&green, T0 + 53000, &told));
+
+    /* another box is put on the station before this one starts again */
+    cfw_charger_power(&c, 100, T0 + 59940, &full);
+    put(&green, T0 + 60000, 0);
+    hold(5100, T0 + 60600, T0 + 64000);
+    hold(100, T0 + 64010, T0 + 70000);
+    put(&grey, T0 + 70100, 0);
+    cfw_charger_report(&c, &green, false, 0, T0 + 70750);
+    assert(c.box == &grey);
+    assert(cfw_charger_unsure(&green, T0 + 70750, &told) && told.sec == 4010);
+
+    /* with pulses nothing is left open */
+    hold(5600, T0 + 70900, T0 + 74000);
+    hold(200, T0 + 74010, T0 + 74700);
+    cfw_charger_power(&c, 1400, T0 + 74900, &full);
+    assert(cfw_charger_power(&c, 200, T0 + 74910, &full));
+    cfw_charger_report(&c, &grey, false, 0, T0 + 80000);
+    assert(!cfw_charger_unsure(&grey, T0 + 80000, &told));
+}
+
 /* two boxes take turns on the one station */
 void test_cfw_charger_boxes(void)
 {

@@ -55,6 +55,7 @@ static const test_case_t tests[] = {
     {"cfw_battery_model_charged", test_cfw_battery_model_charged},
     {"cfw_charger_curve", test_cfw_charger_curve},
     {"cfw_charger_not_full", test_cfw_charger_not_full},
+    {"cfw_charger_no_pulses", test_cfw_charger_no_pulses},
     {"cfw_charger_boxes", test_cfw_charger_boxes},
     {"cfw_charger_unknown", test_cfw_charger_unknown},
     {"cfw_charger_parse", test_cfw_charger_parse},

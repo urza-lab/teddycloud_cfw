@@ -57,6 +57,7 @@ void test_cfw_battery_model_full_run(void);
 void test_cfw_battery_model_charged(void);
 void test_cfw_charger_curve(void);
 void test_cfw_charger_not_full(void);
+void test_cfw_charger_no_pulses(void);
 void test_cfw_charger_boxes(void);
 void test_cfw_charger_unknown(void);
 void test_cfw_charger_parse(void);

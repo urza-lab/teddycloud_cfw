@@ -25,13 +25,27 @@
 /* and when the box was off for most of it: a running one takes its power from the station too */
 #define LEARN_AWAKE_SEC (20u * 60u)
 #define POWER_MAX_W 4000.0
+/* the voltage of a battery tells its charge after this long */
+#define REST_SEC (30u * 60u)
+
+/* what a finished charge tells about one from empty */
+static void measure(const cfw_charge_t *box, cfw_charge_full_t *full)
+{
+    memset(full, 0, sizeof(*full));
+    if (box->whole && box->from <= LEARN_FROM && box->lastReport - box->firstReport <= LEARN_AWAKE_SEC)
+    {
+        full->sec = (uint32_t)((uint64_t)box->sec * FULL / (FULL - box->from));
+        full->mWh = (uint32_t)(box->energy / 3600 * FULL / (FULL - box->from));
+    }
+}
 
 static void lost(cfw_charger_t *charger)
 {
     if (charger->box != NULL)
     {
         charger->box->metered = false;
-        charger->box->whole = false;
+        /* a charge that had stopped before was seen to its end */
+        charger->box->whole = charger->box->whole && charger->box->stopped != 0;
         charger->box->newSec = 0;
     }
     memset(charger, 0, sizeof(*charger));
@@ -85,6 +99,10 @@ bool cfw_charger_power(cfw_charger_t *charger, uint32_t power, uint64_t time, cf
             /* another charge: whose, its box tells */
             charger->box = NULL;
         }
+        else if (charger->box != NULL)
+        {
+            charger->box->stopped = 0;
+        }
         charger->rise = known ? time : 0;
         charger->riseSec = 0;
         charger->riseEnergy = 0;
@@ -94,6 +112,10 @@ bool cfw_charger_power(cfw_charger_t *charger, uint32_t power, uint64_t time, cf
     {
         charger->drop = time;
         charger->pulse = false;
+        if (charger->box != NULL && !charger->box->ended)
+        {
+            charger->box->stopped = time;
+        }
     }
     else if (!now && charger->drop != 0)
     {
@@ -106,13 +128,9 @@ bool cfw_charger_power(cfw_charger_t *charger, uint32_t power, uint64_t time, cf
         else if (charger->pulse && box != NULL && !box->ended && time >= charger->drop + FULL_AFTER_SEC)
         {
             box->ended = true;
+            box->stopped = 0;
             isFull = true;
-            memset(full, 0, sizeof(*full));
-            if (box->whole && box->from <= LEARN_FROM && box->lastReport - box->firstReport <= LEARN_AWAKE_SEC)
-            {
-                full->sec = (uint32_t)((uint64_t)box->sec * FULL / (FULL - box->from));
-                full->mWh = (uint32_t)(box->energy / 3600 * FULL / (FULL - box->from));
-            }
+            measure(box, full);
         }
     }
 
@@ -131,7 +149,7 @@ void cfw_charger_report(cfw_charger_t *charger, cfw_charge_t *box, bool station,
         if (charger->box == box)
         {
             charger->box = NULL;
-            box->whole = false;
+            box->whole = box->whole && box->stopped != 0;
         }
         return;
     }
@@ -186,6 +204,30 @@ bool cfw_charger_charging(const cfw_charger_t *charger, const cfw_charge_t *box,
     }
     *seconds = box->newSec + (time > charger->counted ? (uint32_t)(time - charger->counted) : 0);
     return true;
+}
+
+bool cfw_charger_stopped(const cfw_charger_t *charger, const cfw_charge_t *box, uint64_t time, uint32_t *seconds)
+{
+    if (!charger->valid || charger->box != box || box->stopped == 0 || time < box->stopped + FULL_AFTER_SEC ||
+        time > charger->heard + SILENT_SEC)
+    {
+        return false;
+    }
+    *seconds = box->newSec;
+    return true;
+}
+
+bool cfw_charger_unsure(cfw_charge_t *box, uint64_t time, cfw_charge_full_t *full)
+{
+    if (box->stopped == 0)
+    {
+        return false;
+    }
+    bool rested = time >= box->stopped + REST_SEC;
+    measure(box, full);
+    box->stopped = 0;
+    box->whole = false;
+    return rested;
 }
 
 bool cfw_charger_parse(const char *payload, uint32_t *power)
